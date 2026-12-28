@@ -1,0 +1,8 @@
+FROM fedora:latest
+RUN dnf -y install bash coreutils && dnf clean all
+COPY target/release/material-showcase /usr/local/bin/material-showcase
+COPY assets /usr/share/material-showcase/
+RUN useradd -m tester
+USER tester
+WORKDIR /home/tester
+CMD ["bash", "-euo", "pipefail", "-c", "material-showcase doctor && material-showcase install --dry-run --yes && material-showcase install --profile minimal --yes && material-showcase config validate && material-showcase uninstall --yes"]

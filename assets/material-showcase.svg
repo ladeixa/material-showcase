@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
+  <!-- Material 3 Expressive 5-Pane Bento Dashboard Icon
+       Dark tonal backdrop ensures high contrast on both light active and dark inactive bar pills.
+       Five clean geometric bento components: Clock, Fastfetch, CAVA (3 bars), CMatrix, pipes.sh -->
+
+  <!-- Outer dark M3 container (masked cleanly by Quickshell's circular icon mask) -->
+  <rect x="2" y="2" width="44" height="44" rx="14" fill="#1C1922"/>
+  <rect x="3.5" y="3.5" width="41" height="41" rx="12.5" fill="none" stroke="#E6E0E9" stroke-opacity="0.22" stroke-width="1.5"/>
+
+  <!-- Top-Left: Prominent Clock tile (M3 rounded squircle) -->
+  <rect x="9.5" y="10" width="14.5" height="13.5" rx="3.8" fill="#FFFFFF"/>
+
+  <!-- Top-Right: Fastfetch system card -->
+  <rect x="26.2" y="10" width="12.3" height="13.5" rx="3.8" fill="#FFFFFF" fill-opacity="0.80"/>
+
+  <!-- Bottom-Left: CAVA wide visualizer (3 rounded Material 3 equalizer bars) -->
+  <rect x="9.5" y="30.5" width="3.6" height="7.5" rx="1.8" fill="#FFFFFF" fill-opacity="0.85"/>
+  <rect x="14.9" y="26.0" width="3.6" height="12.0" rx="1.8" fill="#FFFFFF"/>
+  <rect x="20.4" y="28.3" width="3.6" height="9.7" rx="1.8" fill="#FFFFFF" fill-opacity="0.88"/>
+
+  <!-- Bottom-Right Left: CMatrix vertical pill -->
+  <rect x="26.2" y="26.0" width="5.2" height="12.0" rx="2.6" fill="#FFFFFF" fill-opacity="0.72"/>
+
+  <!-- Bottom-Right Right: pipes.sh vertical pill -->
+  <rect x="33.3" y="26.0" width="5.2" height="12.0" rx="2.6" fill="#FFFFFF" fill-opacity="0.92"/>
+</svg>

@@ -1,0 +1,36 @@
+# Material 3 Showcase — Default Configuration (schema_version = 1)
+schema_version = 1
+mode = "multi" # "multi" (5 independent windows) | "single" (1 window with native splits)
+
+[components]
+enabled = ["clock", "fastfetch", "cava", "matrix", "pipes"]
+
+[layout]
+overflow_policy = "drop"              # "drop" | "stack"
+non_dwindle_policy = "fallback_single" # "fallback_single" | "workspace_override"
+auto_font_scale = true
+
+[theme]
+mode = "auto"         # "auto" (End4Dots if present, else Standalone) | "end4dots" | "standalone"
+preset = "tonal-violet" # "tonal-violet" | "ocean-teal" | "warm-amber" | "rose-quartz"
+opacity = "inherit"   # "inherit" (reads Kitty config, fallback 0.85) | 0.0..=1.0
+icons = "auto"        # "auto" (detects Nerd Font) | "nerd" | "ascii"
+
+[theme.custom_colors]
+# Optional hex overrides in standalone mode, e.g.:
+# primary = "#D0BCFF"
+# tertiary = "#EFB8C8"
+
+[power]
+enabled = true
+cava_active_fps = 60
+cava_powersave_fps = 2
+use_sched_batch = true
+
+[clock]
+format_24h = true
+
+[fastfetch]
+refresh_seconds = 30
+# Optional path to a custom .lua or .toml quotes file:
+# quotes_file = "/path/to/quotes.lua"

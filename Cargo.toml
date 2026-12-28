@@ -1,0 +1,108 @@
+[package]
+name = "material-showcase"
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.91"
+description = "Material 3 Expressive Hyprland showcase workspace controller, responsive layout engine, and TUI suite"
+license = "MIT"
+repository = "https://github.com/material-showcase/material-showcase"
+readme = "README.md"
+keywords = ["hyprland", "wayland", "material3", "kitty", "tui"]
+categories = ["command-line-utilities", "os::linux-apis"]
+
+[features]
+# Enabled by default for GitHub Release builds (requires explicit user confirmation at runtime).
+# Distro packages (AUR, .deb, .rpm) should build with `--no-default-features` so upgrades defer
+# to the native package manager.
+default = ["self-upgrade"]
+self-upgrade = ["dep:ureq"]
+
+[dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+clap = { version = "4.5", features = ["derive"] }
+crossterm = "0.29"
+directories = "6.0"
+libc = "0.2"
+notify = "8.0"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
+rustix = { version = "1.0", features = ["fs", "process"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+signal-hook = "0.3"
+thiserror = "2.0"
+toml = "0.8"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
+unicode-width = "0.2"
+ureq = { version = "3.0", optional = true }
+
+[dev-dependencies]
+proptest = "1.6"
+tempfile = "3.15"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = "z"
+
+[package.metadata.deb]
+maintainer = "Material 3 Showcase Contributors"
+copyright = "2026, Material 3 Showcase Contributors"
+license-file = ["LICENSE", "0"]
+extended-description = "Material 3 Expressive Hyprland showcase workspace with responsive layout engine, live End4Dots/Standalone theming, and workspace-aware power saving."
+depends = "kitty"
+recommends = "fastfetch, cava, cmatrix"
+suggests = "pipes-sh"
+section = "utils"
+priority = "optional"
+assets = [
+    ["target/release/material-showcase", "usr/bin/material-showcase", "755"],
+    ["assets/material-showcase.svg", "usr/share/icons/hicolor/scalable/apps/material-showcase.svg", "644"],
+    ["assets/material-showcase.svg", "usr/share/material-showcase/assets/material-showcase.svg", "644"],
+    ["assets/defaults/config.toml", "usr/share/material-showcase/defaults/config.toml", "644"],
+    ["assets/defaults/fastfetch.jsonc", "usr/share/material-showcase/defaults/fastfetch.jsonc", "644"],
+    ["assets/defaults/quotes.lua", "usr/share/material-showcase/defaults/quotes.lua", "644"],
+    ["assets/libexec/pipes-runner.sh", "usr/share/material-showcase/libexec/pipes-runner.sh", "755"],
+    ["packaging/desktop/material-showcase.desktop", "usr/share/applications/material-showcase.desktop", "644"],
+    ["packaging/desktop/showcase-clock.desktop", "usr/share/applications/showcase-clock.desktop", "644"],
+    ["packaging/desktop/showcase-fastfetch.desktop", "usr/share/applications/showcase-fastfetch.desktop", "644"],
+    ["packaging/desktop/showcase-cava.desktop", "usr/share/applications/showcase-cava.desktop", "644"],
+    ["packaging/desktop/showcase-matrix.desktop", "usr/share/applications/showcase-matrix.desktop", "644"],
+    ["packaging/desktop/showcase-pipes.desktop", "usr/share/applications/showcase-pipes.desktop", "644"],
+]
+
+[package.metadata.generate-rpm]
+assets = [
+    { source = "target/release/material-showcase", dest = "/usr/bin/material-showcase", mode = "755" },
+    { source = "assets/material-showcase.svg", dest = "/usr/share/icons/hicolor/scalable/apps/material-showcase.svg", mode = "644" },
+    { source = "assets/material-showcase.svg", dest = "/usr/share/material-showcase/assets/material-showcase.svg", mode = "644" },
+    { source = "assets/defaults/config.toml", dest = "/usr/share/material-showcase/defaults/config.toml", mode = "644" },
+    { source = "assets/defaults/fastfetch.jsonc", dest = "/usr/share/material-showcase/defaults/fastfetch.jsonc", mode = "644" },
+    { source = "assets/defaults/quotes.lua", dest = "/usr/share/material-showcase/defaults/quotes.lua", mode = "644" },
+    { source = "assets/libexec/pipes-runner.sh", dest = "/usr/share/material-showcase/libexec/pipes-runner.sh", mode = "755" },
+    { source = "packaging/desktop/material-showcase.desktop", dest = "/usr/share/applications/material-showcase.desktop", mode = "644" },
+    { source = "packaging/desktop/showcase-clock.desktop", dest = "/usr/share/applications/showcase-clock.desktop", mode = "644" },
+    { source = "packaging/desktop/showcase-fastfetch.desktop", dest = "/usr/share/applications/showcase-fastfetch.desktop", mode = "644" },
+    { source = "packaging/desktop/showcase-cava.desktop", dest = "/usr/share/applications/showcase-cava.desktop", mode = "644" },
+    { source = "packaging/desktop/showcase-matrix.desktop", dest = "/usr/share/applications/showcase-matrix.desktop", mode = "644" },
+    { source = "packaging/desktop/showcase-pipes.desktop", dest = "/usr/share/applications/showcase-pipes.desktop", mode = "644" },
+]
+
+[package.metadata.generate-rpm.requires]
+kitty = "*"
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+struct_excessive_bools = "allow"
+doc_markdown = "allow"
+too_many_lines = "allow"
+implicit_hasher = "allow"

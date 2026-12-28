@@ -1,0 +1,107 @@
+{
+  "j/version": {
+    "branch": "",
+    "commit": "abcdef1234567890",
+    "version": "",
+    "dirty": false,
+    "tag": "v0.45.0",
+    "flags": []
+  },
+  "j/monitors": [
+    {
+      "id": 0,
+      "name": "DP-1",
+      "description": "LG Electronics UltraWide",
+      "width": 3440,
+      "height": 1440,
+      "refreshRate": 144.0,
+      "x": 0,
+      "y": 0,
+      "activeWorkspace": {
+        "id": 2,
+        "name": "2"
+      },
+      "specialWorkspace": {
+        "id": 0,
+        "name": ""
+      },
+      "reserved": [0, 32, 0, 0],
+      "scale": 1.25,
+      "transform": 0,
+      "focused": true,
+      "disabled": false,
+      "mirrorOf": "none"
+    }
+  ],
+  "j/activeworkspace": {
+    "id": 2,
+    "name": "2",
+    "monitor": "DP-1",
+    "monitorID": 0,
+    "windows": 1,
+    "hasfullscreen": false,
+    "lastwindow": "0xdeadbeef",
+    "lastwindowtitle": "Material Showcase"
+  },
+  "j/clients": [
+    {
+      "address": "0xdeadbeef",
+      "mapped": true,
+      "hidden": false,
+      "at": [8, 40],
+      "size": [2736, 1104],
+      "workspace": {
+        "id": 2,
+        "name": "2"
+      },
+      "floating": false,
+      "monitor": 0,
+      "class": "material-showcase",
+      "title": "Material Showcase",
+      "initialClass": "material-showcase",
+      "initialTitle": "Material Showcase",
+      "pid": 54321,
+      "xwayland": false,
+      "pinned": false,
+      "fullscreen": false,
+      "grouped": []
+    }
+  ],
+  "j/activewindow": {
+    "address": "0xdeadbeef",
+    "mapped": true,
+    "hidden": false,
+    "at": [8, 40],
+    "size": [2736, 1104],
+    "workspace": {
+      "id": 2,
+      "name": "2"
+    },
+    "floating": false,
+    "monitor": 0,
+    "class": "material-showcase",
+    "title": "Material Showcase",
+    "pid": 54321,
+    "fullscreen": true
+  },
+  "j/getoption general:gaps_in": {
+    "option": "general:gaps_in",
+    "int": 5,
+    "set": true
+  },
+  "j/getoption general:gaps_out": {
+    "option": "general:gaps_out",
+    "custom": "8 12",
+    "set": true
+  },
+  "j/getoption general:border_size": {
+    "option": "general:border_size",
+    "int": 2,
+    "set": true
+  },
+  "j/getoption general:layout": {
+    "option": "general:layout",
+    "str": "master",
+    "set": true
+  }
+}

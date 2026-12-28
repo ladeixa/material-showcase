@@ -1,0 +1,7 @@
+# Legacy unversioned v0 configuration fixture
+single_mode = true
+opacity = 0.9
+theme_mode = "standalone"
+clock_24h = false
+power_save = true
+quotes_file = "/tmp/my-quotes.lua"

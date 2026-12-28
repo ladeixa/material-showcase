@@ -1,0 +1,32 @@
+schema_version = 1
+mode = "multi"
+
+[components]
+enabled = ["clock", "fastfetch", "cava"]
+
+[layout]
+overflow_policy = "drop"
+non_dwindle_policy = "fallback_single"
+auto_font_scale = true
+
+[theme]
+mode = "standalone"
+preset = "ocean-teal"
+opacity = 0.85
+icons = "ascii"
+
+[theme.custom_colors]
+primary = "#80CBC4"
+tertiary = "#FFAB91"
+
+[power]
+enabled = true
+cava_active_fps = 60
+cava_powersave_fps = 2
+use_sched_batch = true
+
+[clock]
+format_24h = true
+
+[fastfetch]
+refresh_seconds = 45

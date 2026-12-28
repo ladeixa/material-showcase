@@ -1,0 +1,102 @@
+{
+  "j/version": {
+    "branch": "v0.57.2",
+    "commit": "11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947",
+    "version": "0.57.2",
+    "dirty": false,
+    "tag": "v0.57.2",
+    "buildAquamarine": "0.16.0",
+    "buildHyprlang": "0.6.8",
+    "flags": []
+  },
+  "j/monitors": [
+    {
+      "id": 0,
+      "name": "eDP-1",
+      "description": "Samsung Display Corp. 0x41A0",
+      "width": 1920,
+      "height": 1200,
+      "refreshRate": 60.003,
+      "x": 0,
+      "y": 0,
+      "activeWorkspace": {
+        "address": "7",
+        "id": 7,
+        "type": "normal",
+        "name": "7"
+      },
+      "specialWorkspace": {
+        "address": "",
+        "type": "",
+        "name": ""
+      },
+      "reserved": [0, 40, 0, 0],
+      "scale": 1,
+      "transform": 0,
+      "focused": true,
+      "disabled": false,
+      "mirrorOf": "none"
+    }
+  ],
+  "j/activeworkspace": {
+    "address": "7",
+    "id": 7,
+    "type": "normal",
+    "name": "7",
+    "monitor": "eDP-1",
+    "monitorID": 0,
+    "windows": 5,
+    "hasfullscreen": false,
+    "lastwindow": "0x55b4302f8ff0",
+    "lastwindowtitle": "Material 3 Clock",
+    "ispersistent": false,
+    "tiledLayout": "dwindle"
+  },
+  "j/clients": [
+    {
+      "address": "0x55b4302f8ff0",
+      "mapped": true,
+      "hidden": false,
+      "at": [6, 46],
+      "size": [987, 615],
+      "workspace": {
+        "address": "7",
+        "id": 7,
+        "type": "normal",
+        "name": "7"
+      },
+      "floating": false,
+      "monitor": 0,
+      "class": "showcase-clock",
+      "title": "Material 3 Clock",
+      "initialClass": "showcase-clock",
+      "initialTitle": "Material 3 Clock",
+      "pid": 12345,
+      "xwayland": false,
+      "pinned": false,
+      "fullscreen": 0,
+      "grouped": []
+    }
+  ],
+  "j/activewindow": {},
+  "j/getoption general:gaps_in": {
+    "option": "general:gaps_in",
+    "css": "4 4 4 4",
+    "set": true
+  },
+  "j/getoption general:gaps_out": {
+    "option": "general:gaps_out",
+    "css": "5 5 5 5",
+    "set": true
+  },
+  "j/getoption general:border_size": {
+    "option": "general:border_size",
+    "int": 1,
+    "set": true
+  },
+  "j/getoption general:layout": {
+    "option": "general:layout",
+    "str": "dwindle",
+    "set": false
+  }
+}

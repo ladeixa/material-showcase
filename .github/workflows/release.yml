@@ -1,0 +1,93 @@
+name: CI & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --check
+      - run: bash -n assets/libexec/pipes-runner.sh packaging/bootstrap.sh tests/headless_hyprland.sh
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo clippy --locked --no-default-features --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo test --locked --no-default-features
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: check
+    strategy:
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-latest
+            pkg_native: true
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+            pkg_native: true
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Build GitHub release binary (self-upgrade enabled)
+        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Package tarball
+        run: |
+          mkdir -p dist/stage
+          cp "target/${{ matrix.target }}/release/material-showcase" dist/stage/
+          cp -r assets LICENSE README.md dist/stage/
+          tar -czf "dist/material-showcase-${{ matrix.target }}.tar.gz" -C dist/stage .
+      - name: Build .deb and .rpm (distro-managed, self-upgrade disabled)
+        if: matrix.pkg_native
+        run: |
+          cargo install cargo-deb cargo-generate-rpm --locked
+          cargo build --release --locked --no-default-features
+          cargo deb --no-build --output dist/
+          cargo generate-rpm --output dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: artifacts-${{ matrix.target }}
+          path: dist/*
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: all-artifacts
+          merge-multiple: true
+      - name: Generate SHA256SUMS and PKGBUILD source checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd all-artifacts
+          shopt -s nullglob
+          files=(material-showcase-*.tar.gz *.deb *.rpm)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "Error: no release artifacts found" >&2
+            exit 1
+          fi
+          sha256sum "${files[@]}" | sort -k2 > SHA256SUMS
+          TAG="${GITHUB_REF_NAME}"
+          SRC_URL="https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${TAG}.tar.gz"
+          curl -fsSL "${SRC_URL}" -o "source-${TAG}.tar.gz"
+          HASH="$(sha256sum "source-${TAG}.tar.gz" | cut -d' ' -f1)"
+          printf "sha256sums=('%s')\n" "${HASH}" > PKGBUILD.sha256
+          rm -f "source-${TAG}.tar.gz"
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: all-artifacts/*

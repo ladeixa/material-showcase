@@ -1,0 +1,25 @@
+# Rust build output
+/target
+**/*.rs.bk
+
+# Release & packaging build artifacts
+/dist
+*.tar.gz
+*.deb
+*.rpm
+*.pkg.tar.*
+*.sha256
+SHA256SUMS
+
+# Local editor, backup, log & environment files
+*.swp
+*.swo
+*~
+*.bak
+*.orig
+*.log
+.DS_Store
+.env
+.vscode/
+.idea/
+/scratch

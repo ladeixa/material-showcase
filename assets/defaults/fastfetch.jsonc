@@ -1,0 +1,117 @@
+{
+  "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+  "logo": {
+    "type": "builtin",
+    "source": "arch_small",
+    "color": {
+      "1": "38;5;255",
+      "2": "38;5;251"
+    },
+    "padding": {
+      "top": 5,
+      "left": 2,
+      "right": 4
+    }
+  },
+  "display": {
+    "separator": "  ",
+    "color": {
+      "keys": "38;5;255",
+      "title": "38;5;251",
+      "output": "38;5;7",
+      "separator": "38;5;245"
+    }
+  },
+  "modules": [
+    {
+      "type": "title",
+      "format": "{#38;5;251}✦ {#}{#1;38;5;255}{user-name}{#}{#38;5;245}@{#}{#1;38;5;251}{host-name}{#}"
+    },
+    {
+      "type": "custom",
+      "format": "{#38;5;245}──────────────────────────────────────────────────────────{#}"
+    },
+    {
+      "type": "os",
+      "key": "󰣇  OS      ",
+      "keyColor": "38;5;255"
+    },
+    {
+      "type": "kernel",
+      "key": "  Kernel  ",
+      "keyColor": "38;5;255"
+    },
+    {
+      "type": "uptime",
+      "key": "󰥔  Uptime  ",
+      "keyColor": "38;5;255"
+    },
+    {
+      "type": "packages",
+      "key": "󰏖  Packages",
+      "keyColor": "38;5;255"
+    },
+    {
+      "type": "break"
+    },
+    {
+      "type": "wm",
+      "key": "  WM      ",
+      "keyColor": "38;5;253"
+    },
+    {
+      "type": "display",
+      "key": "󰍹  Display ",
+      "keyColor": "38;5;253",
+      "compactType": "original"
+    },
+    {
+      "type": "terminal",
+      "key": "  Terminal",
+      "keyColor": "38;5;253"
+    },
+    {
+      "type": "shell",
+      "key": "  Shell   ",
+      "keyColor": "38;5;253"
+    },
+    {
+      "type": "break"
+    },
+    {
+      "type": "cpu",
+      "key": "  CPU     ",
+      "keyColor": "38;5;251",
+      "showPeCoreCount": false
+    },
+    {
+      "type": "gpu",
+      "key": "󰢮  GPU     ",
+      "keyColor": "38;5;251",
+      "hideType": "none"
+    },
+    {
+      "type": "memory",
+      "key": "  Memory  ",
+      "keyColor": "38;5;251"
+    },
+    {
+      "type": "disk",
+      "key": "󰋊  Disk    ",
+      "keyColor": "38;5;251",
+      "folders": "/"
+    },
+    {
+      "type": "battery",
+      "key": "󰁹  Battery ",
+      "keyColor": "38;5;251"
+    },
+    {
+      "type": "break"
+    },
+    {
+      "type": "custom",
+      "format": "{#38;5;254}● {#38;5;255}● {#38;5;253}● {#38;5;251}● {#38;5;250}● {#38;5;249}● {#38;5;7}● {#38;5;245}●{#}\n__SHOWCASE_QUOTE__"
+    }
+  ]
+}

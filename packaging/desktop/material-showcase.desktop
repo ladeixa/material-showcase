@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Material 3 Showcase
+Comment=Material 3 Expressive Hyprland terminal showcase workspace
+Exec=/usr/bin/material-showcase start
+Icon=material-showcase
+Terminal=false
+Categories=Utility;System;
+StartupWMClass=material-showcase

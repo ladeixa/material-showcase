@@ -1,0 +1,14 @@
+pub mod cli;
+pub mod config;
+pub mod daemon;
+pub mod error;
+pub mod hyprland;
+pub mod installer;
+pub mod kitty;
+pub mod layout;
+pub mod logging;
+pub mod panes;
+pub mod paths;
+pub mod power;
+pub mod session;
+pub mod theme;

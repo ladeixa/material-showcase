@@ -1,0 +1,7 @@
+schema_version = 99
+mode = "single"
+future_experimental_flag = true
+
+[layout]
+overflow_policy = "stack"
+unknown_nested_option = "ignored"

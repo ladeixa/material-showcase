@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Material 3 Showcase (fastfetch)
+Exec=/usr/bin/material-showcase start
+Icon=material-showcase
+Terminal=false
+NoDisplay=true
+StartupWMClass=showcase-fastfetch
