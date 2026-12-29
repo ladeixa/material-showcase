@@ -1,4 +1,4 @@
-use crate::config::{ComponentId, LandscapeRatios, LayoutConfig, OverflowPolicy};
+use crate::config::{ComponentId, LandscapeRatios, LayoutConfig, OverflowPolicy, TiledSubprofile};
 use crate::error::{Result, ShowcaseError};
 use crate::layout::{LayoutPlan, SplitAxis, SplitNode, TopologyClass, UsableCanvas};
 
@@ -119,6 +119,7 @@ pub fn solve_layout(
     let chosen_tree = loop {
         let candidate = build_topology_tree(
             topology,
+            layout_cfg.tiled_layout,
             &active,
             effective_landscape_ratios,
             canvas.usable.w,
@@ -181,7 +182,9 @@ pub fn solve_layout(
             && active.len() >= 4
             && stacked_groups.is_empty()
         {
-            if let Some((stacked_tree, group)) = build_stacked_tree(topology, &active) {
+            if let Some((stacked_tree, group)) =
+                build_stacked_tree(topology, layout_cfg.tiled_layout, &active)
+            {
                 let (sw, sh) = subtree_min_size(
                     &stacked_tree,
                     compact_floors,
@@ -265,9 +268,11 @@ fn resolve_default_landscape_ratios(aspect: f32) -> LandscapeRatios {
     }
 }
 
-/// Build the canonical topology tree for 1..=5 enabled components.
+/// Build the canonical topology tree for 1..=5 enabled components under the chosen tiled subprofile
+/// (`Balanced`, `Master`, or `Columns`).
 fn build_topology_tree(
     topology: TopologyClass,
+    subprofile: TiledSubprofile,
     active: &[ComponentId],
     landscape_ratios: LandscapeRatios,
     usable_w: i32,
@@ -281,99 +286,10 @@ fn build_topology_tree(
         && active.contains(&ComponentId::Matrix)
         && active.contains(&ComponentId::Pipes)
     {
-        return match topology {
-            // Exact match to Image 2 reference on 16:10 (1920x1200) and aspect-tuned 16:9 (1920x1080, 2560x1440).
-            TopologyClass::Landscape => SplitNode::vsplit(
-                landscape_ratios.left_col,
-                SplitNode::hsplit(
-                    landscape_ratios.top_left,
-                    SplitNode::Leaf(ComponentId::Clock),
-                    SplitNode::Leaf(ComponentId::Cava),
-                ),
-                SplitNode::hsplit(
-                    landscape_ratios.top_right,
-                    SplitNode::Leaf(ComponentId::Fastfetch),
-                    SplitNode::vsplit(
-                        landscape_ratios.bottom_right_left,
-                        SplitNode::Leaf(ComponentId::Matrix),
-                        SplitNode::Leaf(ComponentId::Pipes),
-                    ),
-                ),
-            ),
-            // Compact laptop (e.g. 1366x768): gives Fastfetch room for compact rows & keeps pipes readable.
-            TopologyClass::Compact => SplitNode::vsplit(
-                0.48,
-                SplitNode::hsplit(
-                    0.56,
-                    SplitNode::Leaf(ComponentId::Clock),
-                    SplitNode::Leaf(ComponentId::Cava),
-                ),
-                SplitNode::hsplit(
-                    0.58,
-                    SplitNode::Leaf(ComponentId::Fastfetch),
-                    SplitNode::vsplit(
-                        0.52,
-                        SplitNode::Leaf(ComponentId::Matrix),
-                        SplitNode::Leaf(ComponentId::Pipes),
-                    ),
-                ),
-            ),
-            // Ultrawide (2560x1080, 3440x1440): 3-column Bento (34% / 36% / 30%).
-            TopologyClass::Ultrawide => SplitNode::vsplit(
-                0.34,
-                SplitNode::hsplit(
-                    0.55,
-                    SplitNode::Leaf(ComponentId::Clock),
-                    SplitNode::Leaf(ComponentId::Cava),
-                ),
-                SplitNode::vsplit(
-                    0.545,
-                    SplitNode::Leaf(ComponentId::Fastfetch),
-                    SplitNode::hsplit(
-                        0.52,
-                        SplitNode::Leaf(ComponentId::Matrix),
-                        SplitNode::Leaf(ComponentId::Pipes),
-                    ),
-                ),
-            ),
-            // Dedicated Portrait stack (1080x1920, 1200x1920, 800x1280):
-            // 25% Clock (full width) / 36% Fastfetch (full width) / 18% CAVA (full width) /
-            // 21% bottom tier (Matrix | Pipes side-by-side when width >= 520px; never narrow strips).
-            TopologyClass::Portrait => SplitNode::hsplit(
-                0.25,
-                SplitNode::Leaf(ComponentId::Clock),
-                SplitNode::hsplit(
-                    0.48,
-                    SplitNode::Leaf(ComponentId::Fastfetch),
-                    SplitNode::hsplit(
-                        0.47,
-                        SplitNode::Leaf(ComponentId::Cava),
-                        SplitNode::vsplit(
-                            0.52,
-                            SplitNode::Leaf(ComponentId::Matrix),
-                            SplitNode::Leaf(ComponentId::Pipes),
-                        ),
-                    ),
-                ),
-            ),
-            // Square / 5:4 (1280x1024): 2-row balanced Bento giving Fastfetch full ~500px height!
-            TopologyClass::Square => SplitNode::hsplit(
-                0.52,
-                SplitNode::vsplit(
-                    0.47,
-                    SplitNode::Leaf(ComponentId::Clock),
-                    SplitNode::Leaf(ComponentId::Fastfetch),
-                ),
-                SplitNode::hsplit(
-                    0.50,
-                    SplitNode::Leaf(ComponentId::Cava),
-                    SplitNode::vsplit(
-                        0.52,
-                        SplitNode::Leaf(ComponentId::Matrix),
-                        SplitNode::Leaf(ComponentId::Pipes),
-                    ),
-                ),
-            ),
+        return match subprofile {
+            TiledSubprofile::Balanced => build_balanced_five(topology, landscape_ratios),
+            TiledSubprofile::Master => build_master_five(topology),
+            TiledSubprofile::Columns => build_columns_five(topology, usable_w),
         };
     }
 
@@ -384,18 +300,40 @@ fn build_topology_tree(
             TopologyClass::Portrait => {
                 SplitNode::hsplit(0.42, SplitNode::Leaf(*a), SplitNode::Leaf(*b))
             }
-            _ => SplitNode::vsplit(0.48, SplitNode::Leaf(*a), SplitNode::Leaf(*b)),
+            _ => SplitNode::vsplit(
+                if subprofile == TiledSubprofile::Master {
+                    0.58
+                } else {
+                    0.48
+                },
+                SplitNode::Leaf(*a),
+                SplitNode::Leaf(*b),
+            ),
         },
-        [a, b, c] => match topology {
-            TopologyClass::Portrait => SplitNode::hsplit(
-                0.30,
+        [a, b, c] => match (topology, subprofile) {
+            (TopologyClass::Portrait, TiledSubprofile::Columns) if usable_w >= 860 => {
+                SplitNode::vsplit(
+                    0.50,
+                    SplitNode::Leaf(*a),
+                    SplitNode::hsplit(0.55, SplitNode::Leaf(*b), SplitNode::Leaf(*c)),
+                )
+            }
+            (TopologyClass::Portrait, _) => SplitNode::hsplit(
+                0.34,
                 SplitNode::Leaf(*a),
                 SplitNode::hsplit(0.55, SplitNode::Leaf(*b), SplitNode::Leaf(*c)),
             ),
-            TopologyClass::Ultrawide => SplitNode::vsplit(
-                0.34,
+            (TopologyClass::Ultrawide, _) | (_, TiledSubprofile::Columns) if usable_w >= 1120 => {
+                SplitNode::vsplit(
+                    0.34,
+                    SplitNode::Leaf(*a),
+                    SplitNode::vsplit(0.54, SplitNode::Leaf(*b), SplitNode::Leaf(*c)),
+                )
+            }
+            (_, TiledSubprofile::Master) => SplitNode::vsplit(
+                0.56,
                 SplitNode::Leaf(*a),
-                SplitNode::vsplit(0.54, SplitNode::Leaf(*b), SplitNode::Leaf(*c)),
+                SplitNode::hsplit(0.58, SplitNode::Leaf(*b), SplitNode::Leaf(*c)),
             ),
             _ => SplitNode::vsplit(
                 0.48,
@@ -403,8 +341,15 @@ fn build_topology_tree(
                 SplitNode::Leaf(*b),
             ),
         },
-        [a, b, c, d] => match topology {
-            TopologyClass::Portrait if usable_w < 680 && usable_h >= 880 => SplitNode::hsplit(
+        [a, b, c, d] => match (topology, subprofile) {
+            (TopologyClass::Portrait, TiledSubprofile::Columns) if usable_w >= 860 => {
+                SplitNode::vsplit(
+                    0.52,
+                    SplitNode::hsplit(0.40, SplitNode::Leaf(*a), SplitNode::Leaf(*b)),
+                    SplitNode::hsplit(0.50, SplitNode::Leaf(*c), SplitNode::Leaf(*d)),
+                )
+            }
+            (TopologyClass::Portrait, _) if usable_w < 680 && usable_h >= 880 => SplitNode::hsplit(
                 0.24,
                 SplitNode::Leaf(*a),
                 SplitNode::hsplit(
@@ -413,7 +358,7 @@ fn build_topology_tree(
                     SplitNode::hsplit(0.48, SplitNode::Leaf(*c), SplitNode::Leaf(*d)),
                 ),
             ),
-            TopologyClass::Portrait => SplitNode::hsplit(
+            (TopologyClass::Portrait, _) => SplitNode::hsplit(
                 0.27,
                 SplitNode::Leaf(*a),
                 SplitNode::hsplit(
@@ -422,12 +367,23 @@ fn build_topology_tree(
                     SplitNode::vsplit(0.54, SplitNode::Leaf(*c), SplitNode::Leaf(*d)),
                 ),
             ),
-            TopologyClass::Ultrawide => SplitNode::vsplit(
-                0.34,
-                SplitNode::hsplit(0.55, SplitNode::Leaf(*a), SplitNode::Leaf(*c)),
-                SplitNode::vsplit(0.55, SplitNode::Leaf(*b), SplitNode::Leaf(*d)),
+            (_, TiledSubprofile::Master) => SplitNode::vsplit(
+                0.55,
+                SplitNode::Leaf(*a),
+                SplitNode::hsplit(
+                    0.54,
+                    SplitNode::Leaf(*b),
+                    SplitNode::vsplit(0.54, SplitNode::Leaf(*c), SplitNode::Leaf(*d)),
+                ),
             ),
-            TopologyClass::Square => SplitNode::hsplit(
+            (TopologyClass::Ultrawide, _) | (_, TiledSubprofile::Columns) if usable_w >= 1120 => {
+                SplitNode::vsplit(
+                    0.34,
+                    SplitNode::hsplit(0.55, SplitNode::Leaf(*a), SplitNode::Leaf(*c)),
+                    SplitNode::vsplit(0.55, SplitNode::Leaf(*b), SplitNode::Leaf(*d)),
+                )
+            }
+            (TopologyClass::Square, _) => SplitNode::hsplit(
                 0.54,
                 SplitNode::vsplit(0.47, SplitNode::Leaf(*a), SplitNode::Leaf(*b)),
                 SplitNode::vsplit(0.54, SplitNode::Leaf(*c), SplitNode::Leaf(*d)),
@@ -443,16 +399,260 @@ fn build_topology_tree(
             let mid = many.len() / 2;
             SplitNode::vsplit(
                 0.50,
-                build_topology_tree(topology, &many[..mid], landscape_ratios, usable_w, usable_h),
-                build_topology_tree(topology, &many[mid..], landscape_ratios, usable_w, usable_h),
+                build_topology_tree(
+                    topology,
+                    subprofile,
+                    &many[..mid],
+                    landscape_ratios,
+                    usable_w,
+                    usable_h,
+                ),
+                build_topology_tree(
+                    topology,
+                    subprofile,
+                    &many[mid..],
+                    landscape_ratios,
+                    usable_w,
+                    usable_h,
+                ),
             )
         }
+    }
+}
+
+fn build_balanced_five(topology: TopologyClass, landscape_ratios: LandscapeRatios) -> SplitNode {
+    match topology {
+        TopologyClass::Landscape => SplitNode::vsplit(
+            landscape_ratios.left_col,
+            SplitNode::hsplit(
+                landscape_ratios.top_left,
+                SplitNode::Leaf(ComponentId::Clock),
+                SplitNode::Leaf(ComponentId::Cava),
+            ),
+            SplitNode::hsplit(
+                landscape_ratios.top_right,
+                SplitNode::Leaf(ComponentId::Fastfetch),
+                SplitNode::vsplit(
+                    landscape_ratios.bottom_right_left,
+                    SplitNode::Leaf(ComponentId::Matrix),
+                    SplitNode::Leaf(ComponentId::Pipes),
+                ),
+            ),
+        ),
+        TopologyClass::Compact => SplitNode::vsplit(
+            0.48,
+            SplitNode::hsplit(
+                0.56,
+                SplitNode::Leaf(ComponentId::Clock),
+                SplitNode::Leaf(ComponentId::Cava),
+            ),
+            SplitNode::hsplit(
+                0.58,
+                SplitNode::Leaf(ComponentId::Fastfetch),
+                SplitNode::vsplit(
+                    0.52,
+                    SplitNode::Leaf(ComponentId::Matrix),
+                    SplitNode::Leaf(ComponentId::Pipes),
+                ),
+            ),
+        ),
+        TopologyClass::Ultrawide => SplitNode::vsplit(
+            0.34,
+            SplitNode::hsplit(
+                0.55,
+                SplitNode::Leaf(ComponentId::Clock),
+                SplitNode::Leaf(ComponentId::Cava),
+            ),
+            SplitNode::vsplit(
+                0.545,
+                SplitNode::Leaf(ComponentId::Fastfetch),
+                SplitNode::hsplit(
+                    0.52,
+                    SplitNode::Leaf(ComponentId::Matrix),
+                    SplitNode::Leaf(ComponentId::Pipes),
+                ),
+            ),
+        ),
+        TopologyClass::Portrait => SplitNode::hsplit(
+            0.25,
+            SplitNode::Leaf(ComponentId::Clock),
+            SplitNode::hsplit(
+                0.48,
+                SplitNode::Leaf(ComponentId::Fastfetch),
+                SplitNode::hsplit(
+                    0.47,
+                    SplitNode::Leaf(ComponentId::Cava),
+                    SplitNode::vsplit(
+                        0.52,
+                        SplitNode::Leaf(ComponentId::Matrix),
+                        SplitNode::Leaf(ComponentId::Pipes),
+                    ),
+                ),
+            ),
+        ),
+        TopologyClass::Square => SplitNode::hsplit(
+            0.52,
+            SplitNode::vsplit(
+                0.47,
+                SplitNode::Leaf(ComponentId::Clock),
+                SplitNode::Leaf(ComponentId::Fastfetch),
+            ),
+            SplitNode::hsplit(
+                0.50,
+                SplitNode::Leaf(ComponentId::Cava),
+                SplitNode::vsplit(
+                    0.52,
+                    SplitNode::Leaf(ComponentId::Matrix),
+                    SplitNode::Leaf(ComponentId::Pipes),
+                ),
+            ),
+        ),
+    }
+}
+
+/// Tiled `master`: One dominant full-height Clock hero anchor on the left (or dominant top hero
+/// on Portrait), with Fastfetch, CAVA, and Matrix|Pipes stacked cleanly in the supporting rail.
+fn build_master_five(topology: TopologyClass) -> SplitNode {
+    match topology {
+        TopologyClass::Landscape | TopologyClass::Compact => SplitNode::vsplit(
+            0.54,
+            SplitNode::Leaf(ComponentId::Clock),
+            SplitNode::hsplit(
+                0.48,
+                SplitNode::Leaf(ComponentId::Fastfetch),
+                SplitNode::hsplit(
+                    0.46,
+                    SplitNode::Leaf(ComponentId::Cava),
+                    SplitNode::vsplit(
+                        0.52,
+                        SplitNode::Leaf(ComponentId::Matrix),
+                        SplitNode::Leaf(ComponentId::Pipes),
+                    ),
+                ),
+            ),
+        ),
+        TopologyClass::Ultrawide => SplitNode::vsplit(
+            0.48,
+            SplitNode::Leaf(ComponentId::Clock),
+            SplitNode::hsplit(
+                0.52,
+                SplitNode::Leaf(ComponentId::Fastfetch),
+                SplitNode::vsplit(
+                    0.44,
+                    SplitNode::Leaf(ComponentId::Cava),
+                    SplitNode::vsplit(
+                        0.52,
+                        SplitNode::Leaf(ComponentId::Matrix),
+                        SplitNode::Leaf(ComponentId::Pipes),
+                    ),
+                ),
+            ),
+        ),
+        TopologyClass::Portrait => SplitNode::hsplit(
+            0.35,
+            SplitNode::Leaf(ComponentId::Clock),
+            SplitNode::hsplit(
+                0.52,
+                SplitNode::Leaf(ComponentId::Fastfetch),
+                SplitNode::hsplit(
+                    0.46,
+                    SplitNode::Leaf(ComponentId::Cava),
+                    SplitNode::vsplit(
+                        0.52,
+                        SplitNode::Leaf(ComponentId::Matrix),
+                        SplitNode::Leaf(ComponentId::Pipes),
+                    ),
+                ),
+            ),
+        ),
+        TopologyClass::Square => SplitNode::vsplit(
+            0.48,
+            SplitNode::Leaf(ComponentId::Clock),
+            SplitNode::hsplit(
+                0.48,
+                SplitNode::Leaf(ComponentId::Fastfetch),
+                SplitNode::hsplit(
+                    0.46,
+                    SplitNode::Leaf(ComponentId::Cava),
+                    SplitNode::vsplit(
+                        0.52,
+                        SplitNode::Leaf(ComponentId::Matrix),
+                        SplitNode::Leaf(ComponentId::Pipes),
+                    ),
+                ),
+            ),
+        ),
+    }
+}
+
+/// Tiled `columns`: Clean multi-column vertical rhythm (3 columns on Landscape/Ultrawide/Compact
+/// with full-height center Fastfetch; 2 coherent vertical columns on Portrait & Square).
+fn build_columns_five(topology: TopologyClass, usable_w: i32) -> SplitNode {
+    match topology {
+        TopologyClass::Landscape | TopologyClass::Ultrawide | TopologyClass::Compact
+            if usable_w >= 1150 =>
+        {
+            SplitNode::vsplit(
+                0.34,
+                SplitNode::hsplit(
+                    0.58,
+                    SplitNode::Leaf(ComponentId::Clock),
+                    SplitNode::Leaf(ComponentId::Cava),
+                ),
+                SplitNode::vsplit(
+                    0.56,
+                    SplitNode::Leaf(ComponentId::Fastfetch),
+                    SplitNode::hsplit(
+                        0.52,
+                        SplitNode::Leaf(ComponentId::Matrix),
+                        SplitNode::Leaf(ComponentId::Pipes),
+                    ),
+                ),
+            )
+        }
+        TopologyClass::Portrait if usable_w >= 860 => SplitNode::vsplit(
+            0.52,
+            SplitNode::hsplit(
+                0.38,
+                SplitNode::Leaf(ComponentId::Clock),
+                SplitNode::Leaf(ComponentId::Fastfetch),
+            ),
+            SplitNode::hsplit(
+                0.34,
+                SplitNode::Leaf(ComponentId::Cava),
+                SplitNode::hsplit(
+                    0.50,
+                    SplitNode::Leaf(ComponentId::Matrix),
+                    SplitNode::Leaf(ComponentId::Pipes),
+                ),
+            ),
+        ),
+        // Narrow portrait or square: 2 well-proportioned columns without narrow strips
+        TopologyClass::Square | TopologyClass::Compact => SplitNode::vsplit(
+            0.48,
+            SplitNode::hsplit(
+                0.56,
+                SplitNode::Leaf(ComponentId::Clock),
+                SplitNode::Leaf(ComponentId::Cava),
+            ),
+            SplitNode::hsplit(
+                0.56,
+                SplitNode::Leaf(ComponentId::Fastfetch),
+                SplitNode::vsplit(
+                    0.52,
+                    SplitNode::Leaf(ComponentId::Matrix),
+                    SplitNode::Leaf(ComponentId::Pipes),
+                ),
+            ),
+        ),
+        _ => build_balanced_five(topology, LandscapeRatios::default()),
     }
 }
 
 /// Group the two lowest-priority components into a single `SplitNode::Stacked` slot.
 fn build_stacked_tree(
     topology: TopologyClass,
+    subprofile: TiledSubprofile,
     active: &[ComponentId],
 ) -> Option<(SplitNode, Vec<ComponentId>)> {
     if active.len() < 4 {
@@ -464,7 +664,14 @@ fn build_stacked_tree(
     let placeholder = group[0];
     reduced.push(placeholder);
 
-    let base = build_topology_tree(topology, &reduced, LandscapeRatios::default(), 1000, 1000);
+    let base = build_topology_tree(
+        topology,
+        subprofile,
+        &reduced,
+        LandscapeRatios::default(),
+        1000,
+        1000,
+    );
     let replaced = replace_leaf_with_stack(base, placeholder, &group);
     Some((replaced, group))
 }

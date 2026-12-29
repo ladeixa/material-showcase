@@ -19,6 +19,7 @@ use rustix::process::{getppid, set_parent_process_death_signal, Signal};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM, SIGUSR1};
 
 use crate::error::Result;
+use crate::panes::{poll_stdin, StdinPoll};
 
 const DIGITS_LG: [[&str; 7]; 10] = [
     [
@@ -246,8 +247,8 @@ fn clock_loop(
             ms_until_next_second(&now)
         };
 
-        match event::poll(Duration::from_millis(wait_ms)) {
-            Ok(true) => match event::read() {
+        match poll_stdin(wait_ms) {
+            StdinPoll::Ready => match event::read() {
                 Ok(Event::Key(key)) => match key.code {
                     KeyCode::Char('q' | 'Q') | KeyCode::Esc => break,
                     KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => break,
@@ -261,8 +262,8 @@ fn clock_loop(
                 Ok(_) => {}
                 Err(_) => break,
             },
-            Ok(false) => {}
-            Err(_) => break,
+            StdinPoll::Timeout | StdinPoll::Interrupted => {}
+            StdinPoll::Closed => break,
         }
     }
 }

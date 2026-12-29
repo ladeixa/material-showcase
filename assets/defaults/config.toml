@@ -6,9 +6,20 @@ mode = "multi" # "multi" (5 independent windows) | "single" (1 window with nativ
 enabled = ["clock", "fastfetch", "cava", "matrix", "pipes"]
 
 [layout]
-overflow_policy = "drop"              # "drop" | "stack"
+profile = "tiled"                      # "tiled" (default dwindle) | "floating" (adaptive floating)
+tiled_layout = "balanced"              # "balanced" | "master" | "columns"
+floating_layout = "studio"             # "studio" | "desk" | "gallery"
+overflow_policy = "drop"               # "drop" | "stack"
 non_dwindle_policy = "fallback_single" # "fallback_single" | "workspace_override"
 auto_font_scale = true
+
+[layout.floating]
+gap = 18                               # logical pixel gap between floating windows (0..=120)
+margin_x = 48                          # preferred horizontal outer margin (0..=400)
+margin_y = 36                          # preferred vertical outer margin (0..=400)
+max_canvas_width = 2240                # caps stretching on ultrawide / 32:9 monitors
+max_canvas_height = 1360
+center = true                          # center floating composition inside usable monitor area
 
 [theme]
 mode = "auto"         # "auto" (End4Dots if present, else Standalone) | "end4dots" | "standalone"

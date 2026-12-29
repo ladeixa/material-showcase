@@ -14,6 +14,7 @@ use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM, SIGUSR1};
 use unicode_width::UnicodeWidthStr;
 
 use crate::error::Result;
+use crate::panes::{poll_stdin, StdinPoll};
 
 const FALLBACK_QUOTE: &str = "Material 3 Showcase";
 
@@ -278,9 +279,10 @@ fn fastfetch_loop(
             continue;
         }
 
-        // Poll every 250ms so SIGUSR1 wakes instantaneously without burning CPU.
-        match event::poll(Duration::from_millis(250)) {
-            Ok(true) => match event::read() {
+        // Poll stdin via `libc::poll` so SIGUSR1/SIGTERM wakes immediately on EINTR
+        // and closed PTYs (`POLLHUP`) exit cleanly at 0% CPU.
+        match poll_stdin(250) {
+            StdinPoll::Ready => match event::read() {
                 Ok(Event::Key(key)) => match key.code {
                     KeyCode::Char('q' | 'Q') | KeyCode::Esc => break,
                     KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => break,
@@ -305,7 +307,7 @@ fn fastfetch_loop(
                 Ok(_) => {}
                 Err(_) => break,
             },
-            Ok(false) => {
+            StdinPoll::Timeout | StdinPoll::Interrupted => {
                 if !in_powersave {
                     let cur_size = term_size().unwrap_or(last_size);
                     if cur_size != last_size || last_render.elapsed() >= refresh_interval {
@@ -319,7 +321,7 @@ fn fastfetch_loop(
                     }
                 }
             }
-            Err(_) => break,
+            StdinPoll::Closed => break,
         }
     }
 }

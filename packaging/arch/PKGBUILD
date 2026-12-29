@@ -43,6 +43,7 @@ check() {
 package() {
   cd "$pkgname-$pkgver"
   install -Dm755 "target/release/$pkgname" "$pkgdir/usr/bin/$pkgname"
+  ln -sf "$pkgname" "$pkgdir/usr/bin/showcase"
   install -Dm644 "LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 
   install -Dm644 "assets/material-showcase.svg" "$pkgdir/usr/share/$pkgname/assets/material-showcase.svg"
@@ -58,5 +59,15 @@ package() {
 
   for desktop in packaging/desktop/*.desktop; do
     install -Dm644 "$desktop" "$pkgdir/usr/share/applications/$(basename "$desktop")"
+  done
+
+  # Native Fish, Bash, and Zsh completions (no shell aliases or wrapper functions)
+  install -d "$pkgdir/usr/share/fish/vendor_completions.d"
+  install -d "$pkgdir/usr/share/bash-completion/completions"
+  install -d "$pkgdir/usr/share/zsh/site-functions"
+  for cmd in showcase material-showcase; do
+    "target/release/$pkgname" completions fish --command "$cmd" > "$pkgdir/usr/share/fish/vendor_completions.d/${cmd}.fish"
+    "target/release/$pkgname" completions bash --command "$cmd" > "$pkgdir/usr/share/bash-completion/completions/${cmd}"
+    "target/release/$pkgname" completions zsh --command "$cmd" > "$pkgdir/usr/share/zsh/site-functions/_${cmd}"
   done
 }

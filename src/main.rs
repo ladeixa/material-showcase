@@ -5,7 +5,7 @@ use clap::Parser;
 use tracing::{error, info};
 
 use material_showcase::cli::{parse_component_list, Cli, Commands, ConfigAction, HyprlandAction};
-use material_showcase::config::{Config, LaunchMode};
+use material_showcase::config::{Config, LaunchMode, LayoutProfile, LayoutSubprofile};
 use material_showcase::daemon::run_daemon;
 use material_showcase::error::{Result, ShowcaseError};
 use material_showcase::hyprland::HyprlandClient;
@@ -15,7 +15,7 @@ use material_showcase::installer::{
 use material_showcase::logging;
 use material_showcase::panes::{cava, clock, fastfetch, pipes};
 use material_showcase::paths::ShowcasePaths;
-use material_showcase::session::shell_init::render_shell_init;
+use material_showcase::session::completions::render_completions;
 use material_showcase::session::{start_session, status_session, stop_session, StartOptions};
 
 fn main() -> ExitCode {
@@ -36,13 +36,47 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> Result<()> {
     let paths = ShowcasePaths::from_env()?;
     let config_path = cli.config.unwrap_or_else(|| paths.config_file.clone());
+    let has_top_launch_flags = cli.single
+        || cli.multi
+        || cli.floating
+        || cli.tiled
+        || cli.layout.is_some()
+        || cli.instance.is_some()
+        || cli.keep_terminal;
 
-    match cli.command {
+    let command = match cli.command {
+        Some(cmd) => {
+            if has_top_launch_flags {
+                return Err(ShowcaseError::ConfigValidation(
+                    "launch flags (--tiled/--floating/--single/--layout/--keep-terminal/--instance) must follow the subcommand (e.g. `showcase restart --floating --layout desk`) or be used without a subcommand (`showcase --floating --layout desk`)".to_string(),
+                ));
+            }
+            cmd
+        }
+        None => Commands::Start {
+            single: cli.single,
+            multi: cli.multi,
+            floating: cli.floating,
+            tiled: cli.tiled,
+            layout: cli.layout,
+            instance: cli.instance.unwrap_or_else(|| "default".to_string()),
+            wait_pid: None,
+            wait_window: None,
+            keep_terminal: cli.keep_terminal,
+            target_workspace: None,
+            force_quote: None,
+        },
+    };
+
+    match command {
         Commands::Config { action } => run_config(&action, &paths, &config_path),
         Commands::Hyprland { action } => run_hyprland(&action),
         Commands::Start {
             single,
             multi,
+            floating,
+            tiled,
+            layout,
             instance,
             wait_pid,
             wait_window,
@@ -50,15 +84,13 @@ fn run(cli: Cli) -> Result<()> {
             target_workspace,
             force_quote,
         } => {
-            let force_mode = if single {
-                Some(LaunchMode::Single)
-            } else if multi {
-                Some(LaunchMode::Multi)
-            } else {
-                None
-            };
+            let force_subprofile = layout.map(LayoutSubprofile::from);
+            let (force_mode, force_profile) =
+                resolve_cli_profile_flags(single, multi, floating, tiled, force_subprofile)?;
             let opts = StartOptions {
                 force_mode,
+                force_profile,
+                force_subprofile,
                 instance_id: instance,
                 wait_pid,
                 wait_window,
@@ -76,8 +108,10 @@ fn run(cli: Cli) -> Result<()> {
             }
             let state = start_session(&paths, &config_path, &opts)?;
             println!(
-                "Material 3 Showcase started ({:?}, {:?}, {} window(s) on workspace {}).",
+                "Material 3 Showcase started ({:?}, {:?}/{}, {:?}, {} window(s) on workspace {}).",
                 state.mode,
+                state.profile,
+                state.subprofile,
                 state.topology,
                 state.window_addresses.len(),
                 state.workspace_id
@@ -94,21 +128,22 @@ fn run(cli: Cli) -> Result<()> {
         Commands::Restart {
             single,
             multi,
+            floating,
+            tiled,
+            layout,
             instance,
             wait_pid,
             wait_window,
             keep_terminal,
             target_workspace,
         } => {
-            let force_mode = if single {
-                Some(LaunchMode::Single)
-            } else if multi {
-                Some(LaunchMode::Multi)
-            } else {
-                None
-            };
+            let force_subprofile = layout.map(LayoutSubprofile::from);
+            let (force_mode, force_profile) =
+                resolve_cli_profile_flags(single, multi, floating, tiled, force_subprofile)?;
             let opts = StartOptions {
                 force_mode,
+                force_profile,
+                force_subprofile,
                 instance_id: instance.clone(),
                 wait_pid,
                 wait_window,
@@ -128,8 +163,10 @@ fn run(cli: Cli) -> Result<()> {
             std::thread::sleep(std::time::Duration::from_millis(150));
             let state = start_session(&paths, &config_path, &opts)?;
             println!(
-                "Material 3 Showcase restarted ({:?}, {:?}, {} window(s) on workspace {}).",
+                "Material 3 Showcase restarted ({:?}, {:?}/{}, {:?}, {} window(s) on workspace {}).",
                 state.mode,
+                state.profile,
+                state.subprofile,
                 state.topology,
                 state.window_addresses.len(),
                 state.workspace_id
@@ -144,19 +181,8 @@ fn run(cli: Cli) -> Result<()> {
             );
             Ok(())
         }
-        Commands::Init { shell } => {
-            let bin = std::env::current_exe()
-                .ok()
-                .filter(|p| {
-                    p.file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| n == "material-showcase")
-                })
-                .map_or_else(
-                    || "material-showcase".to_string(),
-                    |p| p.display().to_string(),
-                );
-            print!("{}", render_shell_init(shell, &bin));
+        Commands::Completions { shell, command } => {
+            print!("{}", render_completions(shell, &command));
             Ok(())
         }
         Commands::Doctor => {
@@ -240,6 +266,61 @@ fn run(cli: Cli) -> Result<()> {
             args,
         } => pipes::run_pipes_pane(&runner, &powersave_flag, pipes_bin.as_deref(), &args),
     }
+}
+
+#[allow(clippy::fn_params_excessive_bools)]
+fn resolve_cli_profile_flags(
+    single: bool,
+    multi: bool,
+    floating: bool,
+    tiled: bool,
+    layout: Option<LayoutSubprofile>,
+) -> Result<(Option<LaunchMode>, Option<LayoutProfile>)> {
+    if let Some(sub) = layout {
+        let required = sub.profile();
+        if single && required == LayoutProfile::Floating {
+            return Err(ShowcaseError::ConfigValidation(format!(
+                "layout '{}' requires floating mode and cannot be combined with --single",
+                sub.as_str()
+            )));
+        }
+        if floating && required != LayoutProfile::Floating {
+            return Err(ShowcaseError::ConfigValidation(format!(
+                "layout '{}' is a tiled subprofile (use --tiled --layout {}, or choose studio/desk/gallery for --floating)",
+                sub.as_str(),
+                sub.as_str()
+            )));
+        }
+        if tiled && required != LayoutProfile::Tiled {
+            return Err(ShowcaseError::ConfigValidation(format!(
+                "layout '{}' is a floating subprofile (use --floating --layout {}, or choose balanced/master/columns for --tiled)",
+                sub.as_str(),
+                sub.as_str()
+            )));
+        }
+        let mode = if single {
+            Some(LaunchMode::Single)
+        } else {
+            Some(LaunchMode::Multi)
+        };
+        return Ok((mode, Some(required)));
+    }
+
+    let force_mode = if single {
+        Some(LaunchMode::Single)
+    } else if multi || floating || tiled {
+        Some(LaunchMode::Multi)
+    } else {
+        None
+    };
+    let force_profile = if floating {
+        Some(LayoutProfile::Floating)
+    } else if tiled {
+        Some(LayoutProfile::Tiled)
+    } else {
+        None
+    };
+    Ok((force_mode, force_profile))
 }
 
 fn run_config(action: &ConfigAction, paths: &ShowcasePaths, config_path: &Path) -> Result<()> {

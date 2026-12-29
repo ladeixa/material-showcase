@@ -1,17 +1,42 @@
 use std::path::PathBuf;
 
-use clap::{ArgAction, Parser, Subcommand};
+use clap::{ArgAction, Parser, Subcommand, ValueEnum};
 
-use crate::config::ComponentId;
+use crate::config::{ComponentId, LayoutSubprofile};
 use crate::installer::InstallProfile;
 use crate::logging::LogFormat;
-use crate::session::shell_init::ShellKind;
+use crate::session::completions::ShellKind;
+
+/// CLI value enum for `--layout` subprofile selection across tiled and floating modes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum LayoutSubprofileArg {
+    Balanced,
+    Master,
+    Columns,
+    Studio,
+    Desk,
+    Gallery,
+}
+
+impl From<LayoutSubprofileArg> for LayoutSubprofile {
+    fn from(arg: LayoutSubprofileArg) -> Self {
+        match arg {
+            LayoutSubprofileArg::Balanced => Self::Balanced,
+            LayoutSubprofileArg::Master => Self::Master,
+            LayoutSubprofileArg::Columns => Self::Columns,
+            LayoutSubprofileArg::Studio => Self::Studio,
+            LayoutSubprofileArg::Desk => Self::Desk,
+            LayoutSubprofileArg::Gallery => Self::Gallery,
+        }
+    }
+}
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "material-showcase",
+    name = "showcase",
+    bin_name = "showcase",
     version,
-    about = "Material 3 Expressive Hyprland showcase workspace controller"
+    about = "Material 3 Expressive Hyprland showcase workspace controller (defaults to `start` when invoked without a subcommand)"
 )]
 pub struct Cli {
     /// Increase log verbosity (-v = info, -vv = debug).
@@ -30,8 +55,36 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub config: Option<PathBuf>,
 
+    /// Launch 1 Kitty window with responsive splits instead of 5 independent windows (shorthand for `start --single`).
+    #[arg(long)]
+    pub single: bool,
+
+    /// Force multi-window mode (shorthand for `start --multi`).
+    #[arg(long, conflicts_with = "single")]
+    pub multi: bool,
+
+    /// Launch using the adaptive floating profile (shorthand for `start --floating`).
+    #[arg(long, conflicts_with_all = ["single", "tiled"])]
+    pub floating: bool,
+
+    /// Launch using the tiled (dwindle) layout profile (shorthand for `start --tiled`).
+    #[arg(long, conflicts_with_all = ["single", "floating"])]
+    pub tiled: bool,
+
+    /// Select layout subprofile (tiled: balanced, master, columns; floating: studio, desk, gallery).
+    #[arg(long, value_enum)]
+    pub layout: Option<LayoutSubprofileArg>,
+
+    /// Optional instance ID (default: "default").
+    #[arg(long)]
+    pub instance: Option<String>,
+
+    /// Keep the invoking terminal open instead of detaching/closing it (shorthand for `start --keep-terminal`).
+    #[arg(long)]
+    pub keep_terminal: bool,
+
     #[command(subcommand)]
-    pub command: Commands,
+    pub command: Option<Commands>,
 }
 
 impl Cli {
@@ -67,6 +120,15 @@ pub enum Commands {
         /// Force multi-window mode (overrides config.toml).
         #[arg(long, conflicts_with = "single")]
         multi: bool,
+        /// Launch using the adaptive floating profile.
+        #[arg(long, conflicts_with_all = ["single", "tiled"])]
+        floating: bool,
+        /// Launch using the tiled (dwindle) layout profile (overrides config.toml).
+        #[arg(long, conflicts_with_all = ["single", "floating"])]
+        tiled: bool,
+        /// Select layout subprofile (tiled: balanced, master, columns; floating: studio, desk, gallery).
+        #[arg(long, value_enum)]
+        layout: Option<LayoutSubprofileArg>,
         /// Optional instance ID (default: "default").
         #[arg(long, default_value = "default")]
         instance: String,
@@ -99,6 +161,15 @@ pub enum Commands {
         single: bool,
         #[arg(long, conflicts_with = "single")]
         multi: bool,
+        /// Restart using the adaptive floating profile.
+        #[arg(long, conflicts_with_all = ["single", "tiled"])]
+        floating: bool,
+        /// Restart using the tiled (dwindle) layout profile.
+        #[arg(long, conflicts_with_all = ["single", "floating"])]
+        tiled: bool,
+        /// Select layout subprofile (tiled: balanced, master, columns; floating: studio, desk, gallery).
+        #[arg(long, value_enum)]
+        layout: Option<LayoutSubprofileArg>,
         #[arg(long, default_value = "default")]
         instance: String,
         #[arg(long)]
@@ -119,10 +190,13 @@ pub enum Commands {
         instance: String,
     },
 
-    /// Print shell integration functions for Fish, Bash, or Zsh.
-    Init {
+    /// Print native shell completion script for Fish, Bash, or Zsh.
+    Completions {
         #[arg(value_enum)]
         shell: ShellKind,
+        /// Command name to generate completions for (default: "showcase").
+        #[arg(long, default_value = "showcase")]
+        command: String,
     },
 
     /// Run non-destructive dependency & environment diagnostics.

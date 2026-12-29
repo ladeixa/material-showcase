@@ -30,7 +30,7 @@ use material_showcase::panes::fastfetch::{load_quotes, pick_random_quote};
 use material_showcase::paths::ShowcasePaths;
 use material_showcase::power::proc::{ancestor_pids, cmdline_matches_argv_sequence};
 use material_showcase::power::select_signal_targets;
-use material_showcase::session::shell_init::{render_shell_init, ShellKind};
+use material_showcase::session::completions::{render_completions, ShellKind, COMPLETION_COMMANDS};
 use material_showcase::session::{
     ensure_secure_instance_dir, find_invoking_terminal_window, find_window_for_class_and_pid,
     should_self_detach, stop_session, SessionState, StartOptions,
@@ -388,23 +388,25 @@ fn h6_daemon_relayout_decisions_cover_resolution_rotation_and_scale_changes() {
     ));
 }
 
-/// M1: Shell init snippets for Fish, Bash, and Zsh pass both --wait-pid and --wait-window.
+/// M1 (superseded by independent `showcase` CLI + native completions):
+/// Native Fish, Bash, and Zsh completions cover all subcommands & layout subprofiles
+/// without emitting any legacy shell wrapper functions or aliases.
 #[test]
-fn m1_shell_init_passes_wait_window_and_wait_pid_for_all_shells() {
-    for shell in [ShellKind::Fish, ShellKind::Bash, ShellKind::Zsh] {
-        let code = render_shell_init(shell, "material-showcase");
-        assert!(
-            code.contains("hyprland active-window"),
-            "{shell:?} missing active-window query"
-        );
-        assert!(
-            code.contains("--wait-window"),
-            "{shell:?} missing --wait-window flag"
-        );
-        assert!(
-            code.contains("--wait-pid"),
-            "{shell:?} missing --wait-pid flag"
-        );
+fn m1_native_completions_cover_all_shells_without_legacy_helpers() {
+    for cmd in COMPLETION_COMMANDS {
+        for shell in [ShellKind::Fish, ShellKind::Bash, ShellKind::Zsh] {
+            let code = render_completions(shell, cmd);
+            for expected in ["start", "stop", "restart", "status", "desk", "master", cmd] {
+                assert!(
+                    code.contains(expected),
+                    "{shell:?} completions for {cmd} missing '{expected}'"
+                );
+            }
+            assert!(
+                !code.contains("_showcase_launch_detached") && !code.contains("init fish"),
+                "{shell:?} completions must not emit legacy shell helpers"
+            );
+        }
     }
 }
 
@@ -506,23 +508,29 @@ fn m4_stop_session_scopes_cleanup_to_requested_instance() {
     let state_a = SessionState {
         instance_id: "alpha".to_string(),
         mode: LaunchMode::Multi,
+        profile: material_showcase::config::LayoutProfile::Tiled,
+        subprofile: "balanced".to_string(),
         workspace_id: 5,
         monitor_name: "eDP-1".to_string(),
         topology: TopologyClass::Landscape,
         session_quote: "Quote A".to_string(),
         kitty_pids: vec![],
         window_addresses: vec!["0xaaaa".to_string()],
+        window_components: vec![],
         previous_workspace_layout: None,
     };
     let state_b = SessionState {
         instance_id: "beta".to_string(),
         mode: LaunchMode::Single,
+        profile: material_showcase::config::LayoutProfile::Tiled,
+        subprofile: "balanced".to_string(),
         workspace_id: 6,
         monitor_name: "eDP-1".to_string(),
         topology: TopologyClass::Landscape,
         session_quote: "Quote B".to_string(),
         kitty_pids: vec![],
         window_addresses: vec!["0xbbbb".to_string()],
+        window_components: vec![],
         previous_workspace_layout: None,
     };
     fs::write(
@@ -788,7 +796,7 @@ fn m6_l6_stacked_dwindle_steps_and_quote_file_cli_support() {
     ])
     .unwrap();
     match cli.command {
-        Commands::FastfetchPane { quote_file, .. } => {
+        Some(Commands::FastfetchPane { quote_file, .. }) => {
             assert_eq!(
                 quote_file.as_deref(),
                 Some(Path::new(
@@ -955,12 +963,15 @@ fn n3_n6_multi_instance_isolation_pid_matching_argv_tokens_and_scoped_restore() 
     let session_alpha = SessionState {
         instance_id: "alpha".to_string(),
         mode: LaunchMode::Multi,
+        profile: material_showcase::config::LayoutProfile::Tiled,
+        subprofile: "balanced".to_string(),
         workspace_id: 5,
         monitor_name: "eDP-1".to_string(),
         topology: TopologyClass::Landscape,
         session_quote: "Q".to_string(),
         kitty_pids: vec![1001],
         window_addresses: vec!["0xaaaa".to_string()],
+        window_components: vec![],
         previous_workspace_layout: None,
     };
     let scoped = select_instance_windows(&clients, Some(&session_alpha));
@@ -1158,12 +1169,15 @@ fn cross_monitor_workspace_move_triggers_live_portrait_relayout() {
     let stale_session = SessionState {
         instance_id: "default".to_string(),
         mode: LaunchMode::Multi,
+        profile: material_showcase::config::LayoutProfile::Tiled,
+        subprofile: "balanced".to_string(),
         workspace_id: 9,
         monitor_name: "DP-2".to_string(),
         topology: TopologyClass::Landscape,
         session_quote: "Stay sharp.".to_string(),
         kitty_pids: vec![1001],
         window_addresses: vec!["0xaaaa".to_string()],
+        window_components: vec![],
         previous_workspace_layout: None,
     };
     let moved_wins = vec![Client {

@@ -71,34 +71,31 @@ material-showcase upgrade
 ```
 Distro-managed builds (`--no-default-features`, AUR/RPM/DEB) disable `upgrade` at compile time and defer to your native package manager.
 
-## 6. Shell Integration (Fish, Bash, Zsh)
+## 6. Independent Command & Native Shell Completions (Fish, Bash, Zsh)
 
-Print the zero-side-effect shell launcher snippet:
+`material-showcase install` automatically installs:
+- The standalone command symlink `~/.local/bin/showcase -> material-showcase`
+- Native Fish completions: `~/.config/fish/completions/{showcase,material-showcase}.fish`
+- Native Bash completions: `~/.local/share/bash-completion/completions/{showcase,material-showcase}`
+- Native Zsh completions: `~/.local/share/zsh/site-functions/_{showcase,material-showcase}`
+
+No shell aliases, wrapper functions, or `eval` lines in `~/.bashrc`, `~/.zshrc`, or `config.fish` are required. Make sure `~/.local/bin` is on your `$PATH` (and for Zsh, ensure `~/.local/share/zsh/site-functions` is included in `$fpath` before `compinit`).
+
+When upgrading from an older alias- or `init`-based setup, `material-showcase install` automatically backs up any affected shell rc files to `$XDG_STATE_HOME/material-showcase/backups/` and removes only obsolete Showcase `init`/alias entries while leaving all unrelated configuration untouched.
+
+To inspect completion output directly:
 ```bash
-material-showcase init fish   # or bash / zsh
+showcase completions fish   # or bash / zsh
 ```
-Add one of the following to your shell rc file to enable `showcase`, `showcase-single`, `showcase-stop`, `showcase-restart`, `showcase-restart-single`, and `showcase-status`:
-
-- **Fish** (`~/.config/fish/config.fish` or `~/.config/custom/config.fish`):
-  ```fish
-  if test -x "$HOME/.local/bin/material-showcase"
-      "$HOME/.local/bin/material-showcase" init fish | source
-  else if command -q material-showcase
-      material-showcase init fish | source
-  end
-  ```
-  *(Checking `$HOME/.local/bin/material-showcase` directly ensures initialization succeeds even if your custom Fish snippet is sourced before `~/.local/bin` is added to `$PATH`.)*
-- **Bash / Zsh** (`~/.bashrc` or `~/.zshrc`):
-  ```bash
-  eval "$(material-showcase init bash)"
-  ```
 
 ## 7. Clean Uninstallation
 
 ```bash
-# Removes manifest-owned assets, desktop entries, and icon symlinks (preserves config.toml & system packages)
-material-showcase uninstall
+# Removes manifest-owned assets, desktop entries, icon symlinks,
+# the `~/.local/bin/showcase` symlink, and Fish/Bash/Zsh completion files.
+# Preserves config.toml and NEVER uninstalls system packages.
+showcase uninstall
 
 # Also remove config.toml
-material-showcase uninstall --purge-config
+showcase uninstall --purge-config
 ```

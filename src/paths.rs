@@ -12,6 +12,8 @@ const SYSTEM_DATA_DIR: &str = "/usr/share/material-showcase";
 /// user configuration, persistent state/logs/backups, and ephemeral runtime state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ShowcasePaths {
+    pub home_dir: PathBuf,
+    pub bin_dir: PathBuf,
     pub config_dir: PathBuf,
     pub config_file: PathBuf,
     pub data_dir: PathBuf,
@@ -23,6 +25,9 @@ pub struct ShowcasePaths {
     pub runtime_root: PathBuf,
     pub desktop_apps_dir: PathBuf,
     pub icons_dir: PathBuf,
+    pub fish_completions_dir: PathBuf,
+    pub bash_completions_dir: PathBuf,
+    pub zsh_completions_dir: PathBuf,
 }
 
 impl ShowcasePaths {
@@ -46,6 +51,8 @@ impl ShowcasePaths {
                         .to_string(),
             })?;
 
+        let bin_dir =
+            non_empty_abs_path(lookup("XDG_BIN_HOME")).unwrap_or_else(|| home.join(".local/bin"));
         let xdg_config =
             non_empty_abs_path(lookup("XDG_CONFIG_HOME")).unwrap_or_else(|| home.join(".config"));
         let xdg_data = non_empty_abs_path(lookup("XDG_DATA_HOME"))
@@ -61,6 +68,8 @@ impl ShowcasePaths {
         let runtime_root = xdg_runtime.join(APP_DIR);
 
         Ok(Self {
+            home_dir: home,
+            bin_dir,
             config_file: config_dir.join("config.toml"),
             config_dir,
             data_dir,
@@ -72,6 +81,9 @@ impl ShowcasePaths {
             runtime_root,
             desktop_apps_dir: xdg_data.join("applications"),
             icons_dir: xdg_data.join("icons/hicolor/scalable/apps"),
+            fish_completions_dir: xdg_config.join("fish/completions"),
+            bash_completions_dir: xdg_data.join("bash-completion/completions"),
+            zsh_completions_dir: xdg_data.join("zsh/site-functions"),
         })
     }
 

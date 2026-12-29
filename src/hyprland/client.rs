@@ -71,7 +71,21 @@ pub enum DispatchCommand {
     CloseWindow(String),
     LayoutMsg(String),
     ToggleFloat(String),
-    MoveWindowSilent { workspace: String, address: String },
+    SetFloating(String),
+    ResizeWindowExact {
+        address: String,
+        width: i32,
+        height: i32,
+    },
+    MoveWindowExact {
+        address: String,
+        x: i32,
+        y: i32,
+    },
+    MoveWindowSilent {
+        workspace: String,
+        address: String,
+    },
     FocusWorkspace(String),
     ToggleGroup,
 }
@@ -103,6 +117,28 @@ impl DispatchCommand {
                         escape_lua(addr)
                     )
                 }
+                Self::SetFloating(addr) => {
+                    format!(
+                        r#"dispatch hl.dsp.window.float({{ action = "set", window = "address:{}" }})"#,
+                        escape_lua(addr)
+                    )
+                }
+                Self::ResizeWindowExact {
+                    address,
+                    width,
+                    height,
+                } => {
+                    format!(
+                        r#"dispatch hl.dsp.window.resize({{ x = {width}, y = {height}, relative = false, window = "address:{}" }})"#,
+                        escape_lua(address)
+                    )
+                }
+                Self::MoveWindowExact { address, x, y } => {
+                    format!(
+                        r#"dispatch hl.dsp.window.move({{ x = {x}, y = {y}, relative = false, window = "address:{}" }})"#,
+                        escape_lua(address)
+                    )
+                }
                 Self::MoveWindowSilent { workspace, address } => {
                     format!(
                         r#"dispatch hl.dsp.window.move({{ workspace = "{}", window = "address:{}", follow = false }})"#,
@@ -123,6 +159,15 @@ impl DispatchCommand {
                 Self::CloseWindow(addr) => format!("dispatch closewindow address:{addr}"),
                 Self::LayoutMsg(msg) => format!("dispatch layoutmsg {msg}"),
                 Self::ToggleFloat(addr) => format!("dispatch togglefloating address:{addr}"),
+                Self::SetFloating(addr) => format!("dispatch setfloating address:{addr}"),
+                Self::ResizeWindowExact {
+                    address,
+                    width,
+                    height,
+                } => format!("dispatch resizewindowpixel exact {width} {height},address:{address}"),
+                Self::MoveWindowExact { address, x, y } => {
+                    format!("dispatch movewindowpixel exact {x} {y},address:{address}")
+                }
                 Self::MoveWindowSilent { workspace, address } => {
                     format!("dispatch movetoworkspacesilent {workspace},address:{address}")
                 }

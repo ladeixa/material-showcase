@@ -117,23 +117,180 @@ impl Default for LandscapeRatios {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum LayoutProfile {
+    #[default]
+    Tiled,
+    Floating,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TiledSubprofile {
+    #[default]
+    Balanced,
+    Master,
+    Columns,
+}
+
+impl TiledSubprofile {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Balanced => "balanced",
+            Self::Master => "master",
+            Self::Columns => "columns",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum FloatingSubprofile {
+    #[default]
+    Studio,
+    Desk,
+    Gallery,
+}
+
+impl FloatingSubprofile {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Studio => "studio",
+            Self::Desk => "desk",
+            Self::Gallery => "gallery",
+        }
+    }
+}
+
+/// Unified selectable layout subprofile across both Tiled (`balanced`, `master`, `columns`)
+/// and Floating (`studio`, `desk`, `gallery`) profiles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LayoutSubprofile {
+    Balanced,
+    Master,
+    Columns,
+    Studio,
+    Desk,
+    Gallery,
+}
+
+impl LayoutSubprofile {
+    #[must_use]
+    pub const fn profile(self) -> LayoutProfile {
+        match self {
+            Self::Balanced | Self::Master | Self::Columns => LayoutProfile::Tiled,
+            Self::Studio | Self::Desk | Self::Gallery => LayoutProfile::Floating,
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Balanced => "balanced",
+            Self::Master => "master",
+            Self::Columns => "columns",
+            Self::Studio => "studio",
+            Self::Desk => "desk",
+            Self::Gallery => "gallery",
+        }
+    }
+
+    #[must_use]
+    pub const fn as_tiled(self) -> Option<TiledSubprofile> {
+        match self {
+            Self::Balanced => Some(TiledSubprofile::Balanced),
+            Self::Master => Some(TiledSubprofile::Master),
+            Self::Columns => Some(TiledSubprofile::Columns),
+            Self::Studio | Self::Desk | Self::Gallery => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn as_floating(self) -> Option<FloatingSubprofile> {
+        match self {
+            Self::Studio => Some(FloatingSubprofile::Studio),
+            Self::Desk => Some(FloatingSubprofile::Desk),
+            Self::Gallery => Some(FloatingSubprofile::Gallery),
+            Self::Balanced | Self::Master | Self::Columns => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FloatingConfig {
+    /// Inter-window gap in logical pixels between floating showcase windows.
+    pub gap: i32,
+    /// Preferred horizontal outer margin from usable monitor edges.
+    pub margin_x: i32,
+    /// Preferred vertical outer margin from usable monitor edges.
+    pub margin_y: i32,
+    /// Maximum composition width in logical pixels (caps stretching on ultrawide/32:9 monitors).
+    pub max_canvas_width: i32,
+    /// Maximum composition height in logical pixels.
+    pub max_canvas_height: i32,
+    /// Center the floating composition inside the usable monitor area.
+    pub center: bool,
+    /// Optional custom minimum floating window width override (combined with component floors).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_window_width: Option<i32>,
+    /// Optional custom minimum floating window height override (combined with component floors).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_window_height: Option<i32>,
+    /// Optional compact-screen fallback policy override (defaults to `layout.overflow_policy`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compact_fallback: Option<OverflowPolicy>,
+    /// Optional custom Landscape proportions for floating Bento composition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landscape_ratios: Option<LandscapeRatios>,
+}
+
+impl Default for FloatingConfig {
+    fn default() -> Self {
+        Self {
+            gap: 18,
+            margin_x: 48,
+            margin_y: 36,
+            max_canvas_width: 2240,
+            max_canvas_height: 1360,
+            center: true,
+            min_window_width: None,
+            min_window_height: None,
+            compact_fallback: None,
+            landscape_ratios: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LayoutConfig {
+    pub profile: LayoutProfile,
+    pub tiled_layout: TiledSubprofile,
+    pub floating_layout: FloatingSubprofile,
     pub overflow_policy: OverflowPolicy,
     pub non_dwindle_policy: NonDwindlePolicy,
     pub auto_font_scale: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub landscape_ratios: Option<LandscapeRatios>,
+    pub floating: FloatingConfig,
 }
 
 impl Default for LayoutConfig {
     fn default() -> Self {
         Self {
+            profile: LayoutProfile::Tiled,
+            tiled_layout: TiledSubprofile::Balanced,
+            floating_layout: FloatingSubprofile::Studio,
             overflow_policy: OverflowPolicy::Drop,
             non_dwindle_policy: NonDwindlePolicy::FallbackSingle,
             auto_font_scale: true,
             landscape_ratios: None,
+            floating: FloatingConfig::default(),
         }
     }
 }
@@ -384,18 +541,50 @@ impl Config {
         }
 
         if let Some(ratios) = self.layout.landscape_ratios {
-            for (name, val) in [
-                ("left_col", ratios.left_col),
-                ("top_left", ratios.top_left),
-                ("top_right", ratios.top_right),
-                ("bottom_right_left", ratios.bottom_right_left),
-            ] {
-                if !val.is_finite() || !(0.15..=0.85).contains(&val) {
-                    return Err(ShowcaseError::ConfigValidation(format!(
-                        "layout.landscape_ratios.{name} must be between 0.15 and 0.85 (got {val})"
-                    )));
-                }
+            validate_ratios("layout.landscape_ratios", ratios)?;
+        }
+
+        let fl = &self.layout.floating;
+        if !(0..=120).contains(&fl.gap) {
+            return Err(ShowcaseError::ConfigValidation(format!(
+                "layout.floating.gap must be in 0..=120 (got {})",
+                fl.gap
+            )));
+        }
+        if !(0..=400).contains(&fl.margin_x) || !(0..=400).contains(&fl.margin_y) {
+            return Err(ShowcaseError::ConfigValidation(format!(
+                "layout.floating margins must be in 0..=400 (got {}x{})",
+                fl.margin_x, fl.margin_y
+            )));
+        }
+        if !(640..=7680).contains(&fl.max_canvas_width) {
+            return Err(ShowcaseError::ConfigValidation(format!(
+                "layout.floating.max_canvas_width must be in 640..=7680 (got {})",
+                fl.max_canvas_width
+            )));
+        }
+        if !(400..=4320).contains(&fl.max_canvas_height) {
+            return Err(ShowcaseError::ConfigValidation(format!(
+                "layout.floating.max_canvas_height must be in 400..=4320 (got {})",
+                fl.max_canvas_height
+            )));
+        }
+        if let Some(mw) = fl.min_window_width {
+            if !(180..=1600).contains(&mw) {
+                return Err(ShowcaseError::ConfigValidation(format!(
+                    "layout.floating.min_window_width must be in 180..=1600 (got {mw})"
+                )));
             }
+        }
+        if let Some(mh) = fl.min_window_height {
+            if !(120..=1200).contains(&mh) {
+                return Err(ShowcaseError::ConfigValidation(format!(
+                    "layout.floating.min_window_height must be in 120..=1200 (got {mh})"
+                )));
+            }
+        }
+        if let Some(ratios) = fl.landscape_ratios {
+            validate_ratios("layout.floating.landscape_ratios", ratios)?;
         }
 
         Ok(())
@@ -637,6 +826,22 @@ fn write_backup(backups_dir: &Path, old_version: u32, content: &str) -> Result<P
         source,
     })?;
     Ok(backup_path)
+}
+
+fn validate_ratios(prefix: &str, ratios: LandscapeRatios) -> Result<()> {
+    for (name, val) in [
+        ("left_col", ratios.left_col),
+        ("top_left", ratios.top_left),
+        ("top_right", ratios.top_right),
+        ("bottom_right_left", ratios.bottom_right_left),
+    ] {
+        if !val.is_finite() || !(0.15..=0.85).contains(&val) {
+            return Err(ShowcaseError::ConfigValidation(format!(
+                "{prefix}.{name} must be between 0.15 and 0.85 (got {val})"
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn is_valid_hex_color(value: &str) -> bool {

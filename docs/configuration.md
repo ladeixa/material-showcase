@@ -14,6 +14,9 @@ mode = "multi"                          # "multi" (5 independent Kitty windows) 
 enabled = ["clock", "fastfetch", "cava", "matrix", "pipes"]
 
 [layout]
+profile = "tiled"                       # "tiled" (default dwindle) | "floating" (adaptive floating)
+tiled_layout = "balanced"               # "balanced" (Bento) | "master" (full-height hero) | "columns" (vertical columns)
+floating_layout = "studio"              # "studio" (asymmetric grid) | "desk" (organic personal desk) | "gallery" (open exhibition)
 overflow_policy = "drop"                # "drop" (omit lowest-priority panes on tiny screens) | "stack" (group)
 non_dwindle_policy = "fallback_single"  # "fallback_single" (zero WM mutation) | "workspace_override"
 auto_font_scale = true                  # scales 10.5pt -> 9.5pt on compact displays (<1380w or <820h)
@@ -24,6 +27,18 @@ auto_font_scale = true                  # scales 10.5pt -> 9.5pt on compact disp
 # top_left = 0.54                       # Clock height share in left column
 # top_right = 0.54                      # Fastfetch height share in right column
 # bottom_right_left = 0.54              # Matrix width share vs Pipes
+
+[layout.floating]
+gap = 18                                # inter-window floating gap in logical pixels (0..=120)
+margin_x = 48                           # preferred horizontal outer margin (0..=400; tightens on compact screens)
+margin_y = 36                           # preferred vertical outer margin (0..=400; tightens on compact screens)
+max_canvas_width = 2240                 # max composition width (caps stretching on 21:9 / 32:9 monitors)
+max_canvas_height = 1360                # max composition height (swapped with width on portrait monitors)
+center = true                           # center the floating composition inside usable monitor bounds
+# min_window_width = 240                # optional custom min width floor override (180..=1600)
+# min_window_height = 160               # optional custom min height floor override (120..=1200)
+# compact_fallback = "drop"             # optional override for layout.overflow_policy in floating mode
+# [layout.floating.landscape_ratios]    # optional floating-specific landscape proportions
 
 [theme]
 mode = "auto"                           # "auto" | "end4dots" | "standalone"

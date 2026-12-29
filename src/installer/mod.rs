@@ -1,5 +1,6 @@
 pub mod distro;
 pub mod manifest;
+pub mod shell_cleanup;
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -11,6 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use clap::ValueEnum;
 use serde::Serialize;
 
+use crate::assets::embedded_asset_bytes;
 use crate::config::{ComponentId, Config, LandscapeRatios, LaunchMode, OpacitySetting};
 use crate::error::{Result, ShowcaseError};
 use crate::hyprland::HyprlandClient;
@@ -18,8 +20,10 @@ use crate::installer::distro::{audit_dependencies, DepStatus, DependencyCheck, D
 use crate::installer::manifest::{
     sha256_file, BackupRecord, InstallManifest, InstallState, PackageManagerOwner,
 };
+use crate::installer::shell_cleanup::{apply_legacy_shell_cleanup, detect_legacy_shell_actions};
 use crate::panes::fastfetch::load_quotes;
 use crate::paths::ShowcasePaths;
+use crate::session::completions::{render_completions, ShellKind, COMPLETION_COMMANDS};
 use crate::session::{find_executable, resolve_bundled_asset, stop_session, DEFAULT_INSTANCE_ID};
 use crate::theme::{detect_cava_audio_method, End4DotsPaths};
 
@@ -74,6 +78,7 @@ pub struct DoctorReport {
     pub audio_backend: String,
     pub end4dots_detected: bool,
     pub legacy_showcase_detected: bool,
+    pub legacy_shell_integration_files: Vec<PathBuf>,
     pub interrupted_install_detected: bool,
     pub dependencies: Vec<DependencyCheck>,
 }
@@ -95,6 +100,10 @@ pub fn run_doctor(paths: &ShowcasePaths, cfg: &Config) -> DoctorReport {
         .unwrap_or(paths.state_dir.as_path());
     let end4 = End4DotsPaths::from_state_base(xdg_state_base);
     let legacy_detected = detect_legacy_showcase(&paths.config_dir);
+    let legacy_shell_integration_files: Vec<PathBuf> = detect_legacy_shell_actions(paths)
+        .into_iter()
+        .map(|a| a.path().to_path_buf())
+        .collect();
     let interrupted = InstallManifest::load(&paths.install_manifest)
         .ok()
         .flatten()
@@ -108,6 +117,7 @@ pub fn run_doctor(paths: &ShowcasePaths, cfg: &Config) -> DoctorReport {
         audio_backend: detect_cava_audio_method().to_string(),
         end4dots_detected: end4.is_available(),
         legacy_showcase_detected: legacy_detected,
+        legacy_shell_integration_files,
         interrupted_install_detected: interrupted,
     }
 }
@@ -166,6 +176,7 @@ pub fn run_install(paths: &ShowcasePaths, opts: &InstallOptions) -> Result<Insta
         .collect();
 
     let legacy_present = detect_legacy_showcase(&paths.config_dir);
+    let legacy_shell_actions = detect_legacy_shell_actions(paths);
 
     // 2. Present complete installation plan BEFORE making any change
     println!("=== Material 3 Showcase Installation Plan ===");
@@ -175,6 +186,25 @@ pub fn run_install(paths: &ShowcasePaths, opts: &InstallOptions) -> Result<Insta
     println!("  Config dir:       {}", paths.config_dir.display());
     println!("  Desktop entries:  {}", paths.desktop_apps_dir.display());
     println!("  Icons dir:        {}", paths.icons_dir.display());
+    println!(
+        "  Command symlink:  {} -> material-showcase",
+        paths.bin_dir.join("showcase").display()
+    );
+    println!(
+        "  Completions:      Fish ({}), Bash ({}), Zsh ({})",
+        paths.fish_completions_dir.display(),
+        paths.bash_completions_dir.display(),
+        paths.zsh_completions_dir.display()
+    );
+    if !legacy_shell_actions.is_empty() {
+        println!(
+            "  Legacy shell rc:  {} file(s) to back up & clean of obsolete `init`/aliases:",
+            legacy_shell_actions.len()
+        );
+        for action in &legacy_shell_actions {
+            println!("                    - {}", action.path().display());
+        }
+    }
     if legacy_present {
         println!(
             "  Legacy Showcase:  DETECTED at {} (migrate={})",
@@ -281,36 +311,47 @@ fn perform_transactional_install(
     ];
 
     for (src_rel, dst_rel, executable) in asset_pairs {
-        let src = resolve_install_source_asset(
-            paths,
-            opts.source_assets_dir.as_deref(),
-            src_rel,
-            dst_rel,
-        );
-        if !src.is_file() {
-            return Err(ShowcaseError::Installer(format!(
-                "bundled asset missing at {}",
-                src.display()
-            )));
-        }
         let dst = paths.data_dir.join(dst_rel);
         if let Some(parent) = dst.parent() {
             fs::create_dir_all(parent)?;
         }
-        if !is_same_file(&src, &dst) {
-            backup_existing_path(
-                &dst,
-                &preinstall_backup_root,
-                &format!("data/{dst_rel}"),
-                manifest,
-            )?;
-            // Persist backup record BEFORE mutating target so SIGKILL/power-loss recovery can restore it.
-            manifest.save_atomic(&paths.install_manifest)?;
-            fs::copy(&src, &dst)?;
+
+        if let Some(src) = resolve_install_source_asset(
+            paths,
+            opts.source_assets_dir.as_deref(),
+            src_rel,
+            dst_rel,
+        )? {
+            if !is_same_file(&src, &dst) {
+                backup_existing_path(
+                    &dst,
+                    &preinstall_backup_root,
+                    &format!("data/{dst_rel}"),
+                    manifest,
+                )?;
+                // Persist backup record BEFORE mutating target so SIGKILL/power-loss recovery can restore it.
+                manifest.save_atomic(&paths.install_manifest)?;
+                fs::copy(&src, &dst)?;
+            }
+        } else {
+            let bytes = embedded_asset_bytes(src_rel).ok_or_else(|| {
+                ShowcaseError::Installer(format!("bundled asset missing for '{src_rel}'"))
+            })?;
+            let needs_write = fs::read(&dst).map_or(true, |cur| cur != bytes);
+            if needs_write {
+                backup_existing_path(
+                    &dst,
+                    &preinstall_backup_root,
+                    &format!("data/{dst_rel}"),
+                    manifest,
+                )?;
+                manifest.save_atomic(&paths.install_manifest)?;
+                fs::write(&dst, bytes)?;
+            }
         }
-        if executable {
-            fs::set_permissions(&dst, fs::Permissions::from_mode(0o755))?;
-        }
+
+        let mode = if executable { 0o755 } else { 0o644 };
+        fs::set_permissions(&dst, fs::Permissions::from_mode(mode))?;
         manifest.record_file(&dst)?;
         manifest.save_atomic(&paths.install_manifest)?;
     }
@@ -402,6 +443,39 @@ StartupWMClass={wm_class}\n",
         }
     }
 
+    // 2b. Install independent `showcase` command symlink into `$bin_dir/showcase`
+    fs::create_dir_all(&paths.bin_dir)?;
+    let showcase_link = paths.bin_dir.join("showcase");
+    let link_target = resolve_showcase_symlink_target(&paths.bin_dir);
+    backup_existing_path(
+        &showcase_link,
+        &preinstall_backup_root,
+        "bin/showcase",
+        manifest,
+    )?;
+    manifest.save_atomic(&paths.install_manifest)?;
+    if fs::symlink_metadata(&showcase_link).is_ok() {
+        let _ = fs::remove_file(&showcase_link);
+    }
+    symlink(&link_target, &showcase_link)?;
+    if !manifest.installed_files.contains(&showcase_link) {
+        manifest.installed_files.push(showcase_link);
+    }
+    manifest.save_atomic(&paths.install_manifest)?;
+
+    // 2c. Install native Fish, Bash, and Zsh completion files for `showcase` and `material-showcase`
+    install_native_completions(paths, &preinstall_backup_root, manifest)?;
+
+    // 2d. Back up & cleanly remove obsolete Showcase `init` blocks / aliases from shell rc files
+    let shell_cleanup_msgs = apply_legacy_shell_cleanup(
+        paths,
+        &preinstall_backup_root.join("shell-migration"),
+        manifest,
+    )?;
+    for msg in &shell_cleanup_msgs {
+        println!("{msg}");
+    }
+
     // 3. Safe legacy migration (only when explicitly requested / authorized!)
     let mut cfg = Config::default();
     cfg.components.enabled = components.to_vec();
@@ -487,28 +561,143 @@ StartupWMClass={wm_class}\n",
     Ok(())
 }
 
+fn resolve_showcase_symlink_target(bin_dir: &Path) -> PathBuf {
+    let sibling = bin_dir.join("material-showcase");
+    if sibling.exists() {
+        return PathBuf::from("material-showcase");
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if exe
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n == "material-showcase")
+        {
+            if exe.parent() == Some(bin_dir) {
+                return PathBuf::from("material-showcase");
+            }
+            return exe;
+        }
+    }
+    PathBuf::from("material-showcase")
+}
+
+fn install_native_completions(
+    paths: &ShowcasePaths,
+    preinstall_backup_root: &Path,
+    manifest: &mut InstallManifest,
+) -> Result<()> {
+    let completion_specs: [(ShellKind, PathBuf, &str, &str); 6] = [
+        (
+            ShellKind::Fish,
+            paths.fish_completions_dir.join("showcase.fish"),
+            COMPLETION_COMMANDS[0],
+            "completions/fish/showcase.fish",
+        ),
+        (
+            ShellKind::Fish,
+            paths.fish_completions_dir.join("material-showcase.fish"),
+            COMPLETION_COMMANDS[1],
+            "completions/fish/material-showcase.fish",
+        ),
+        (
+            ShellKind::Bash,
+            paths.bash_completions_dir.join("showcase"),
+            COMPLETION_COMMANDS[0],
+            "completions/bash/showcase",
+        ),
+        (
+            ShellKind::Bash,
+            paths.bash_completions_dir.join("material-showcase"),
+            COMPLETION_COMMANDS[1],
+            "completions/bash/material-showcase",
+        ),
+        (
+            ShellKind::Zsh,
+            paths.zsh_completions_dir.join("_showcase"),
+            COMPLETION_COMMANDS[0],
+            "completions/zsh/_showcase",
+        ),
+        (
+            ShellKind::Zsh,
+            paths.zsh_completions_dir.join("_material-showcase"),
+            COMPLETION_COMMANDS[1],
+            "completions/zsh/_material-showcase",
+        ),
+    ];
+
+    for (shell, dst, cmd_name, bak_rel) in completion_specs {
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let body = render_completions(shell, cmd_name);
+        let needs_write = fs::read_to_string(&dst).map_or(true, |cur| cur != body);
+        if needs_write {
+            backup_existing_path(&dst, preinstall_backup_root, bak_rel, manifest)?;
+            manifest.save_atomic(&paths.install_manifest)?;
+            fs::write(&dst, body)?;
+        }
+        fs::set_permissions(&dst, fs::Permissions::from_mode(0o644))?;
+        manifest.record_file(&dst)?;
+        manifest.save_atomic(&paths.install_manifest)?;
+    }
+
+    Ok(())
+}
+
+/// Resolve an external asset source path for `install`:
+/// - When `--source-assets` is explicitly provided, strictly require the asset inside that directory
+///   (failing cleanly so rollback tests and custom asset bundles never silently fall back).
+/// - Otherwise prefer a local repository checkout relative to `current_exe()` or `current_dir()`,
+///   then fall back to `Ok(None)` so the caller writes the binary's canonical embedded bytes
+///   (guaranteeing self-contained installs and fresh asset updates over stale prior installs).
 fn resolve_install_source_asset(
     paths: &ShowcasePaths,
     source_assets_dir: Option<&Path>,
     src_rel: &str,
     dst_rel: &str,
-) -> PathBuf {
+) -> Result<Option<PathBuf>> {
     if let Some(root) = source_assets_dir {
         let direct = root.join(src_rel);
         if direct.is_file() {
-            return direct;
+            return Ok(Some(direct));
         }
         let nested = root.join(dst_rel);
         if nested.is_file() {
-            return nested;
+            return Ok(Some(nested));
         }
-        return direct;
+        return Err(ShowcaseError::Installer(format!(
+            "bundled asset missing at {}",
+            direct.display()
+        )));
     }
-    let via_dst = resolve_bundled_asset(paths, dst_rel);
-    if via_dst.is_file() {
-        return via_dst;
+
+    if let Ok(exe) = std::env::current_exe() {
+        for ancestor in exe.ancestors().skip(1).take(4) {
+            let dev = ancestor.join("assets").join(src_rel);
+            if dev.is_file() {
+                return Ok(Some(dev));
+            }
+        }
     }
-    resolve_bundled_asset(paths, src_rel)
+    if let Ok(cwd) = std::env::current_dir() {
+        let local = cwd.join("assets").join(src_rel);
+        if local.is_file() {
+            return Ok(Some(local));
+        }
+    }
+
+    // Check system-packaged `/usr/share/material-showcase` before embedded bytes if present,
+    // without matching the user's own `paths.data_dir` destination (so stale user assets get refreshed).
+    for rel in [dst_rel, src_rel] {
+        let sys = paths.system_data_dir.join(rel);
+        if sys.is_file() {
+            return Ok(Some(sys));
+        }
+    }
+
+    // Use canonical compile-time embedded bytes (synchronized with this binary's exact version).
+    let _ = resolve_bundled_asset;
+    Ok(None)
 }
 
 fn is_same_file(a: &Path, b: &Path) -> bool {
@@ -1094,13 +1283,28 @@ pub fn run_upgrade(paths: &ShowcasePaths, check_only: bool, yes: bool) -> Result
             .join(format!("upgrade-v{current}-to-{tag}-{ts}"));
         let backup_bin = atomic_swap_binary(&current_exe, &new_bin, &backup_dir)?;
 
-        // Refresh bundled immutable assets (rejecting symlinks, propagating errors) and update manifest
+        // Refresh bundled immutable assets (rejecting symlinks, propagating errors),
+        // standalone command symlink, and native shell completions, then update manifest.
         let mut manifest_opt = InstallManifest::load(&paths.install_manifest)?;
         let extracted_assets = extract_dir.join("assets");
         if extracted_assets.exists() {
             refresh_verified_assets(&extracted_assets, &paths.data_dir, manifest_opt.as_mut())?;
         }
         if let Some(mut m) = manifest_opt {
+            let showcase_link = paths.bin_dir.join("showcase");
+            if fs::symlink_metadata(&showcase_link).is_err() {
+                let _ = fs::create_dir_all(&paths.bin_dir);
+                if symlink(
+                    resolve_showcase_symlink_target(&paths.bin_dir),
+                    &showcase_link,
+                )
+                .is_ok()
+                    && !m.installed_files.contains(&showcase_link)
+                {
+                    m.installed_files.push(showcase_link);
+                }
+            }
+            let _ = install_native_completions(paths, &backup_dir.join("completions"), &mut m);
             m.version = tag.trim_start_matches('v').to_string();
             m.save_atomic(&paths.install_manifest)?;
         }

@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 
@@ -244,11 +245,24 @@ pub fn audit_dependencies(distro: &Distro, components: &[ComponentId]) -> Vec<De
                 });
             }
             ComponentId::Pipes => {
+                let is_exec = |p: &Path| {
+                    p.is_file()
+                        && fs::metadata(p).is_ok_and(|m| (m.permissions().mode() & 0o111) != 0)
+                };
                 let pipes_found = find_executable("pipes.sh")
                     .or_else(|| find_executable("pipes"))
                     .or_else(|| {
+                        std::env::var_os("HOME")
+                            .map(std::path::PathBuf::from)
+                            .and_then(|h| {
+                                [h.join(".local/bin/pipes.sh"), h.join(".local/bin/pipes")]
+                                    .into_iter()
+                                    .find(|p| is_exec(p))
+                            })
+                    })
+                    .or_else(|| {
                         let p = Path::new("/usr/games/pipes");
-                        p.is_file().then(|| p.to_path_buf())
+                        is_exec(p).then(|| p.to_path_buf())
                     });
                 let ver = pipes_found
                     .as_deref()

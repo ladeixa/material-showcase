@@ -39,6 +39,7 @@ echo "Verifying SHA-256 checksum..."
 tar -xzf "${TMPDIR}/${ARCHIVE}" -C "${TMPDIR}"
 mkdir -p "${BIN_DIR}"
 install -m 755 "${TMPDIR}/material-showcase" "${BIN_DIR}/material-showcase"
+ln -sf "material-showcase" "${BIN_DIR}/showcase"
 
 if [[ -d "${TMPDIR}/assets" ]]; then
     install -Dm644 "${TMPDIR}/assets/material-showcase.svg" "${DATA_DIR}/assets/material-showcase.svg"
@@ -51,5 +52,5 @@ else
     exit 1
 fi
 
-echo "Installed ${BIN_DIR}/material-showcase and bundled assets in ${DATA_DIR}."
-echo "Run '${BIN_DIR}/material-showcase install --dry-run' to inspect the installation plan."
+echo "Installed ${BIN_DIR}/material-showcase, ${BIN_DIR}/showcase, and bundled assets in ${DATA_DIR}."
+echo "Run '${BIN_DIR}/showcase install --dry-run' to preview icons, desktop entries, native shell completions, and migration."

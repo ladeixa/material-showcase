@@ -28,7 +28,13 @@ Material 3 Showcase computes responsive layouts from the live Hyprland monitor's
 | **Square** | Aspect `0.85..1.35` (`1280×1024`, `1024×768`) | Balanced 2×2 / 5-pane split with aspect-aware proportions |
 | **Compact / Constrained** | `< 1380w` or `< 820h` (`1366×768`, `800×600`, `640×480`) | Auto-scales font (`10.5pt` → `9.5pt`), switches Fastfetch to compact rows, and applies `drop` (default) or `stack` overflow policy so no pane ever clips or overlaps |
 
-- **Two Launch Modes:** Multi-window (`mode = "multi"`, default — 5 independent transparent Kitty windows tiled via Hyprland `dwindle`) and Single-window (`--single` — 1 Kitty OS window using native Kitty splits driven by the exact same layout tree).
+- **Two Layout Profiles with Six Subprofiles + Single-Window Mode:**
+  - **Tiled (`showcase`, default):** `balanced` (asymmetric Bento), `master` (full-height Clock hero + supporting rail), `columns` (3-column landscape / 2-column portrait vertical rhythm).
+  - **Floating (`showcase --floating` / `showcase --layout desk`):**
+    - `studio` — Precision asymmetric floating Bento workstation.
+    - `desk` — Organic, human-arranged personal desk with staggered baselines, Gestalt work-zone groupings, varied window dimensions, and calm negative space.
+    - `gallery` — Spacious visual-first 2-over-3 exhibition layout with wide breathing gutters.
+  - **Single-Window (`showcase --single`):** 1 Kitty OS window using native Kitty splits.
 - **Non-`dwindle` Safety:** If the active workspace uses `master` or another layout, `non_dwindle_policy = "fallback_single"` (default) automatically uses `--single` without mutating your Hyprland layout.
 - **Live Monitor Adaptation:** Moving the Showcase workspace between landscape and portrait monitors (or changing resolution, scale, or rotation) triggers an automatic quote-preserving re-layout.
 
@@ -88,33 +94,25 @@ See [docs/installation.md](docs/installation.md) for minimal/custom profiles, sa
 
 ---
 
-## Shell Integration (Fish, Bash, Zsh)
+## Independent Command & Native Shell Completions (Fish, Bash, Zsh)
 
-`material-showcase init <shell>` outputs zero-side-effect launcher functions (`showcase`, `showcase-single`, `showcase-stop`, `showcase-restart`, `showcase-restart-single`, `showcase-status`).
+Material 3 Showcase installs a standalone **`showcase`** command (`~/.local/bin/showcase -> material-showcase`, or `/usr/bin/showcase` in distro packages) along with native shell completion files — **no shell aliases, wrapper functions, or `rc` file snippets are required**:
 
-### Fish
+- **Fish:** `~/.config/fish/completions/showcase.fish` and `material-showcase.fish` (auto-loaded by Fish)
+- **Bash:** `~/.local/share/bash-completion/completions/showcase` and `material-showcase` (auto-loaded by `bash-completion`)
+- **Zsh:** `~/.local/share/zsh/site-functions/_showcase` and `_material-showcase` (auto-loaded when `~/.local/share/zsh/site-functions` is in `$fpath`)
 
-Add to `~/.config/fish/config.fish` (or `~/.config/custom/config.fish`):
-
-```fish
-if test -x "$HOME/.local/bin/material-showcase"
-    "$HOME/.local/bin/material-showcase" init fish | source
-else if command -q material-showcase
-    material-showcase init fish | source
-end
-```
-
-### Bash / Zsh
-
-Add to `~/.bashrc` or `~/.zshrc`:
+You can also print completions directly at any time:
 
 ```bash
-eval "$(material-showcase init bash)"   # or zsh
+showcase completions fish   # or bash / zsh
 ```
+
+When upgrading from an older alias/`init`-based installation, `material-showcase install` automatically backs up and removes obsolete `material-showcase init <shell>` blocks and legacy `showcase-*` aliases from Fish, Bash, and Zsh startup files while preserving all unrelated user configuration.
 
 ### Invoking Terminal Behavior
 
-- Running `showcase` (via Fish/Bash/Zsh) or `material-showcase start` directly inside a local interactive Hyprland Kitty terminal detaches the launcher via `setsid` and closes **only** that verified ancestor terminal window so it never remains as an unintended 6th tiled pane.
+- Running `showcase` (or `material-showcase start`) directly inside a local interactive Hyprland Kitty terminal detaches the launcher natively via `setsid` and closes **only** that verified ancestor terminal window so it never remains as an unintended 6th tiled pane.
 - Unrelated Kitty windows are never touched.
 - Pass `--keep-terminal` to keep the invoking terminal open.
 - Launching from inside `tmux`, `screen`, or `SSH` automatically preserves the invoking terminal.
@@ -124,24 +122,26 @@ eval "$(material-showcase init bash)"   # or zsh
 ## Usage & CLI Commands
 
 ```bash
-showcase                             # Launch 5 transparent windows (via shell init)
-showcase-single                      # Launch 1 transparent window with responsive splits
-showcase-stop                        # Stop Showcase without closing your terminal
-showcase-restart                     # Cleanly restart without duplicates
-showcase-status                      # Print JSON runtime status
+showcase                                  # Start default tiled/balanced profile
+showcase --floating                       # Start default floating/studio profile
+showcase --floating --layout desk         # Start organic floating/desk profile
+showcase --layout desk                    # Shorthand: infers --floating automatically
+showcase --tiled --layout master          # Start tiled/master hero layout
+showcase --tiled --layout columns         # Start tiled/columns vertical layout
+showcase --floating --layout gallery      # Start floating/gallery exhibition layout
+showcase --single                         # Start 1 transparent window with Kitty splits
+showcase --keep-terminal                  # Launch without closing the invoking terminal
 
-material-showcase start              # Direct CLI start (5 windows, detaches local terminal)
-material-showcase start --single     # Direct CLI single-window mode
-material-showcase start --keep-terminal
-material-showcase stop
-material-showcase restart
-material-showcase status
-material-showcase doctor             # Non-destructive dependency & environment audit
-material-showcase config show        # Print effective config
-material-showcase config validate    # Validate config.toml and schema version
-material-showcase config paths       # Print resolved XDG paths
-material-showcase hyprland version   # Inspect detected Hyprland version & IPC protocol
+showcase start --floating --layout desk   # Explicit `start` subcommand
+showcase stop                             # Stop Showcase without closing terminal
+showcase restart                          # Restart tiled profile without duplicates
+showcase restart --floating --layout desk # Deliberately restore default desk geometry
+showcase status                           # Print JSON runtime status (profile & subprofile)
+showcase doctor                           # Run environment & dependency diagnostics
+showcase completions fish                 # Print native shell completions (fish/bash/zsh)
 ```
+
+`material-showcase` accepts the exact same subcommands and flags.
 
 ---
 
@@ -171,15 +171,16 @@ See [docs/configuration.md](docs/configuration.md) for the full `schema_version 
 ## Uninstallation
 
 ```bash
-# Removes only manifest-owned assets, desktop entries, and icon symlinks.
+# Removes only manifest-owned assets, desktop entries, icon symlinks,
+# the `~/.local/bin/showcase` symlink, and native Fish/Bash/Zsh completion files.
 # Preserves your config.toml and NEVER uninstalls system packages.
-material-showcase uninstall
+showcase uninstall
 
 # Also remove ~/.config/material-showcase/config.toml:
-material-showcase uninstall --purge-config
+showcase uninstall --purge-config
 ```
 
-Remove the `material-showcase init ...` block from your shell config and delete `~/.local/bin/material-showcase` to finish removal.
+Delete `~/.local/bin/material-showcase` to remove the binary itself.
 
 ---
 

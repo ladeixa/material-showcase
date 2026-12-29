@@ -1,3 +1,4 @@
+pub mod floating;
 pub mod kitty_session;
 pub mod solver;
 
@@ -6,11 +7,12 @@ use serde::{Deserialize, Serialize};
 use crate::config::ComponentId;
 use crate::hyprland::{HyprlandLayoutOptions, Monitor};
 
+pub use floating::{solve_floating_layout, FloatingPlan};
 pub use kitty_session::{DwindleDirection, DwindleStep, SplitCommandSpec};
 pub use solver::{component_floor, component_min_cells, component_priority, solve_layout};
 
 /// Estimate usable terminal `(cols, rows)` inside a Kitty window rectangle at `font_size_pt`
-/// (accounting for Kitty's `window_padding_width 8 10` = 20px H / 16px V and monospace metrics).
+/// (accounting for Kitty's `window_padding_width 12 16` = 32px H / 24px V and monospace metrics).
 #[must_use]
 #[allow(
     clippy::cast_possible_truncation,
@@ -21,8 +23,8 @@ pub fn estimate_terminal_cells(rect: Rect, font_size_pt: f32) -> (u16, u16) {
     let pt = font_size_pt.clamp(6.0, 32.0);
     let cell_w = (pt * 0.80).max(5.0);
     let cell_h = (pt * 1.67).max(10.0);
-    let inner_w = (rect.w - 20).max(0) as f32;
-    let inner_h = (rect.h - 16).max(0) as f32;
+    let inner_w = (rect.w - 32).max(0) as f32;
+    let inner_h = (rect.h - 24).max(0) as f32;
     let cols = (inner_w / cell_w).floor().clamp(0.0, f32::from(u16::MAX)) as u16;
     let rows = (inner_h / cell_h).floor().clamp(0.0, f32::from(u16::MAX)) as u16;
     (cols, rows)

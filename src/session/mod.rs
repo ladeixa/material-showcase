@@ -1,4 +1,4 @@
-pub mod shell_init;
+pub mod completions;
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, DirBuilder};
@@ -14,14 +14,23 @@ use rustix::process::Signal;
 use serde::{Deserialize, Serialize};
 use tracing::{debug, info, warn};
 
-use crate::config::{ComponentId, Config, IconMode, LaunchMode, NonDwindlePolicy};
+use crate::assets::{
+    materialize_runtime_asset, resolve_asset_on_disk, ASSET_FASTFETCH_JSONC, ASSET_PIPES_RUNNER,
+    ASSET_QUOTES_LUA,
+};
+use crate::config::{
+    ComponentId, Config, IconMode, LaunchMode, LayoutProfile, LayoutSubprofile, NonDwindlePolicy,
+};
 use crate::error::{Result, ShowcaseError};
 use crate::hyprland::{Client, DispatchCommand, HyprlandClient, Monitor};
 use crate::kitty::generate_runtime_kitty_conf;
 use crate::layout::kitty_session::{
     ratio_to_dwindle_delta, render_kitty_session, to_dwindle_steps, DwindleStep, SplitCommandSpec,
 };
-use crate::layout::{solve_layout, LayoutPlan, TopologyClass, UsableCanvas};
+use crate::layout::{
+    solve_floating_layout, solve_layout, FloatingPlan, LayoutPlan, Rect, TopologyClass,
+    UsableCanvas,
+};
 use crate::panes::fastfetch::{load_quotes, pick_random_quote};
 use crate::paths::ShowcasePaths;
 use crate::power::proc::{
@@ -39,6 +48,8 @@ pub const DEFAULT_INSTANCE_ID: &str = "default";
 #[derive(Debug, Clone, Default)]
 pub struct StartOptions {
     pub force_mode: Option<LaunchMode>,
+    pub force_profile: Option<LayoutProfile>,
+    pub force_subprofile: Option<LayoutSubprofile>,
     pub instance_id: String,
     pub wait_pid: Option<u32>,
     pub wait_window: Option<String>,
@@ -145,6 +156,18 @@ pub fn maybe_detach_from_invoking_terminal(
         }
         None => {}
     }
+    match opts.force_profile {
+        Some(LayoutProfile::Floating) => {
+            cmd.arg("--floating");
+        }
+        Some(LayoutProfile::Tiled) => {
+            cmd.arg("--tiled");
+        }
+        None => {}
+    }
+    if let Some(sub) = opts.force_subprofile {
+        cmd.arg("--layout").arg(sub.as_str());
+    }
     if !opts.instance_id.is_empty() {
         cmd.arg("--instance").arg(&opts.instance_id);
     }
@@ -176,16 +199,27 @@ pub fn maybe_detach_from_invoking_terminal(
     Ok(true)
 }
 
+fn default_subprofile_label() -> String {
+    "balanced".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionState {
     pub instance_id: String,
     pub mode: LaunchMode,
+    #[serde(default)]
+    pub profile: LayoutProfile,
+    #[serde(default = "default_subprofile_label")]
+    pub subprofile: String,
     pub workspace_id: i32,
     pub monitor_name: String,
     pub topology: TopologyClass,
     pub session_quote: String,
     pub kitty_pids: Vec<u32>,
     pub window_addresses: Vec<String>,
+    /// Exact `(ComponentId, address)` mapping for deterministic floating re-layout without title matching.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub window_components: Vec<(ComponentId, String)>,
     /// Populated when `non_dwindle_policy = "workspace_override"` changed the workspace layout,
     /// so `stop_session` restores the user's prior layout cleanly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -196,6 +230,8 @@ pub struct SessionState {
 pub struct StatusReport {
     pub running: bool,
     pub instance_id: String,
+    pub profile: LayoutProfile,
+    pub subprofile: String,
     pub window_count: usize,
     pub daemon_running: bool,
     pub powersave_active: bool,
@@ -219,7 +255,7 @@ pub fn start_session(
 
     // 1. Load & validate configuration (with safe auto-migration on real start)
     let report = Config::load_or_default(config_path, &paths.backups_dir, true)?;
-    let cfg = report.config;
+    let mut cfg = report.config;
 
     // 2. Preflight required binaries for enabled components BEFORE touching any running windows
     verify_runtime_dependencies(&cfg, paths)?;
@@ -255,20 +291,55 @@ pub fn start_session(
     let monitors = client.monitors()?;
     let target_monitor = pick_target_monitor(&monitors, &active_ws.monitor)?;
     let hypr_opts = client.layout_options()?;
-    let canvas = UsableCanvas::from_monitor(target_monitor, &hypr_opts);
-    let plan = solve_layout(canvas, &cfg.components.enabled, &cfg.layout)?;
+
+    // 6. Determine effective mode, profile & subprofile (handling non-dwindle safely for tiled!)
+    let mut effective_mode = opts.force_mode.unwrap_or(cfg.mode);
+    let mut effective_profile = opts.force_profile.unwrap_or(cfg.layout.profile);
+    if let Some(sub) = opts.force_subprofile {
+        if let Some(t) = sub.as_tiled() {
+            cfg.layout.tiled_layout = t;
+            effective_profile = LayoutProfile::Tiled;
+        } else if let Some(f) = sub.as_floating() {
+            cfg.layout.floating_layout = f;
+            effective_profile = LayoutProfile::Floating;
+        }
+    }
+    if effective_mode == LaunchMode::Single {
+        effective_profile = LayoutProfile::Tiled;
+    }
+    let effective_subprofile = match effective_profile {
+        LayoutProfile::Tiled => cfg.layout.tiled_layout.as_str().to_string(),
+        LayoutProfile::Floating => cfg.layout.floating_layout.as_str().to_string(),
+    };
+
+    let (plan, floating_plan) =
+        if effective_mode == LaunchMode::Multi && effective_profile == LayoutProfile::Floating {
+            let fp = solve_floating_layout(
+                target_monitor,
+                &hypr_opts,
+                &cfg.components.enabled,
+                &cfg.layout,
+            )?;
+            let p = fp.plan.clone();
+            (p, Some(fp))
+        } else {
+            let canvas = UsableCanvas::from_monitor(target_monitor, &hypr_opts);
+            let p = solve_layout(canvas, &cfg.components.enabled, &cfg.layout)?;
+            (p, None)
+        };
     for w in &plan.warnings {
         warn!("{w}");
     }
 
-    // 6. Determine effective mode (handling non-dwindle workspaces safely!)
-    let mut effective_mode = opts.force_mode.unwrap_or(cfg.mode);
     let active_layout = active_ws
         .tiled_layout
         .as_deref()
         .unwrap_or(&hypr_opts.default_layout);
     let mut previous_workspace_layout = None;
-    if effective_mode == LaunchMode::Multi && active_layout != "dwindle" {
+    if effective_mode == LaunchMode::Multi
+        && effective_profile == LayoutProfile::Tiled
+        && active_layout != "dwindle"
+    {
         match cfg.layout.non_dwindle_policy {
             NonDwindlePolicy::FallbackSingle => {
                 info!(
@@ -340,11 +411,10 @@ pub fn start_session(
     let session_quote = if let Some(forced) = &opts.force_quote {
         forced.clone()
     } else {
-        let quotes_path = cfg
-            .fastfetch
-            .quotes_file
-            .clone()
-            .unwrap_or_else(|| resolve_bundled_asset(paths, "defaults/quotes.lua"));
+        let quotes_path = match &cfg.fastfetch.quotes_file {
+            Some(custom) => custom.clone(),
+            None => materialize_runtime_asset(paths, &instance_dir, ASSET_QUOTES_LUA, false)?,
+        };
         let quotes = load_quotes(&quotes_path);
         pick_random_quote(&quotes)
     };
@@ -355,53 +425,85 @@ pub fn start_session(
             "failed to resolve material-showcase executable: {e}"
         ))
     })?;
-    let fastfetch_cfg = resolve_fastfetch_config(paths);
-    let pipes_runner = resolve_bundled_asset(paths, "libexec/pipes-runner.sh");
+    let fastfetch_cfg = resolve_fastfetch_config(paths, &instance_dir)?;
+    let pipes_runner = materialize_runtime_asset(paths, &instance_dir, ASSET_PIPES_RUNNER, true)?;
+    let pipes_bin = crate::panes::pipes::resolve_pipes_executable(paths, None);
     let powersave_flag = instance_dir.join("powersave");
 
-    // 9. Launch Kitty windows using the unified responsive `LayoutPlan`
-    let (kitty_pids, window_addresses) = match effective_mode {
-        LaunchMode::Single => launch_single_mode(
-            &client,
-            &exe,
-            &instance_dir,
-            &runtime_kitty_conf,
-            &plan,
-            &cfg,
-            &fastfetch_cfg,
-            &runtime_cava_conf,
-            &pipes_runner,
-            &powersave_flag,
-            &session_quote,
-            use_nerd_icons,
-        )?,
-        LaunchMode::Multi => launch_multi_mode(
-            &client,
-            active_ws.id,
-            &exe,
-            &instance_dir,
-            &runtime_kitty_conf,
-            &plan,
-            &cfg,
-            &fastfetch_cfg,
-            &runtime_cava_conf,
-            &pipes_runner,
-            &powersave_flag,
-            &session_quote,
-            use_nerd_icons,
-        )?,
+    // 9. Launch Kitty windows using the unified responsive `LayoutPlan` (or `FloatingPlan`)
+    let (kitty_pids, window_addresses, window_components) = match effective_mode {
+        LaunchMode::Single => {
+            let (pids, addrs) = launch_single_mode(
+                &client,
+                &exe,
+                &instance_dir,
+                &runtime_kitty_conf,
+                &plan,
+                &cfg,
+                &fastfetch_cfg,
+                &runtime_cava_conf,
+                &pipes_runner,
+                pipes_bin.as_deref(),
+                &powersave_flag,
+                &session_quote,
+                use_nerd_icons,
+            )?;
+            (pids, addrs, Vec::new())
+        }
+        LaunchMode::Multi => {
+            if let Some(fp) = &floating_plan {
+                let res = launch_floating_mode(
+                    &client,
+                    active_ws.id,
+                    &exe,
+                    &instance_dir,
+                    &runtime_kitty_conf,
+                    fp,
+                    &cfg,
+                    &fastfetch_cfg,
+                    &runtime_cava_conf,
+                    &pipes_runner,
+                    pipes_bin.as_deref(),
+                    &powersave_flag,
+                    &session_quote,
+                    use_nerd_icons,
+                )?;
+                (res.pids, res.addrs, res.window_components)
+            } else {
+                let (pids, addrs) = launch_multi_mode(
+                    &client,
+                    active_ws.id,
+                    &exe,
+                    &instance_dir,
+                    &runtime_kitty_conf,
+                    &plan,
+                    &cfg,
+                    &fastfetch_cfg,
+                    &runtime_cava_conf,
+                    &pipes_runner,
+                    pipes_bin.as_deref(),
+                    &powersave_flag,
+                    &session_quote,
+                    use_nerd_icons,
+                )?;
+                (pids, addrs, Vec::new())
+            }
+        }
     };
 
     // 10. Persist session state & spawn unified background daemon
     let state = SessionState {
         instance_id: instance_id.to_string(),
         mode: effective_mode,
+        profile: effective_profile,
+        subprofile: effective_subprofile,
         workspace_id: active_ws.id,
         monitor_name: target_monitor.name.clone(),
         topology: plan.topology,
         session_quote,
         kitty_pids,
         window_addresses,
+        window_components,
         previous_workspace_layout,
     };
     fs::write(
@@ -413,6 +515,7 @@ pub fn start_session(
 
     info!(
         mode = ?effective_mode,
+        profile = ?effective_profile,
         topology = ?plan.topology,
         workspace = active_ws.id,
         windows = state.window_addresses.len(),
@@ -627,9 +730,16 @@ pub fn status_session(paths: &ShowcasePaths, instance_id: &str) -> Result<Status
             (0, Vec::new(), false)
         };
 
+    let profile = session.as_ref().map_or(LayoutProfile::Tiled, |s| s.profile);
+    let subprofile = session
+        .as_ref()
+        .map_or_else(|| "balanced".to_string(), |s| s.subprofile.clone());
+
     Ok(StatusReport {
         running: window_count > 0 || daemon_running,
         instance_id: instance_id.to_string(),
+        profile,
+        subprofile,
         window_count,
         daemon_running,
         powersave_active,
@@ -650,6 +760,7 @@ fn launch_single_mode(
     fastfetch_cfg: &Path,
     cava_conf: &Path,
     pipes_runner: &Path,
+    pipes_bin: Option<&Path>,
     powersave_flag: &Path,
     session_quote: &str,
     use_nerd_icons: bool,
@@ -663,6 +774,7 @@ fn launch_single_mode(
             fastfetch_cfg,
             cava_conf,
             pipes_runner,
+            pipes_bin,
             powersave_flag,
             plan.compact_fastfetch,
             use_nerd_icons,
@@ -719,6 +831,7 @@ fn launch_multi_mode(
     fastfetch_cfg: &Path,
     cava_conf: &Path,
     pipes_runner: &Path,
+    pipes_bin: Option<&Path>,
     powersave_flag: &Path,
     session_quote: &str,
     use_nerd_icons: bool,
@@ -751,6 +864,7 @@ fn launch_multi_mode(
                     fastfetch_cfg,
                     cava_conf,
                     pipes_runner,
+                    pipes_bin,
                     powersave_flag,
                     plan.compact_fastfetch,
                     session_quote,
@@ -790,6 +904,7 @@ fn launch_multi_mode(
                     fastfetch_cfg,
                     cava_conf,
                     pipes_runner,
+                    pipes_bin,
                     powersave_flag,
                     plan.compact_fastfetch,
                     session_quote,
@@ -823,6 +938,7 @@ fn launch_multi_mode(
                     fastfetch_cfg,
                     cava_conf,
                     pipes_runner,
+                    pipes_bin,
                     powersave_flag,
                     plan.compact_fastfetch,
                     session_quote,
@@ -845,6 +961,162 @@ fn launch_multi_mode(
     }
 
     Ok((pids, ordered_addrs))
+}
+
+struct FloatingLaunchResult {
+    pids: Vec<u32>,
+    addrs: Vec<String>,
+    window_components: Vec<(ComponentId, String)>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn launch_floating_mode(
+    client: &HyprlandClient,
+    target_ws_id: i32,
+    exe: &Path,
+    instance_dir: &Path,
+    kitty_conf: &Path,
+    floating_plan: &FloatingPlan,
+    cfg: &Config,
+    fastfetch_cfg: &Path,
+    cava_conf: &Path,
+    pipes_runner: &Path,
+    pipes_bin: Option<&Path>,
+    powersave_flag: &Path,
+    session_quote: &str,
+    use_nerd_icons: bool,
+) -> Result<FloatingLaunchResult> {
+    if client
+        .active_workspace()
+        .is_ok_and(|ws| ws.id != target_ws_id)
+    {
+        let _ = client.dispatch(&DispatchCommand::FocusWorkspace(target_ws_id.to_string()));
+        thread::sleep(Duration::from_millis(30));
+    }
+
+    let mut pids = Vec::new();
+    let mut ordered_addrs = Vec::new();
+    let mut window_components = Vec::new();
+    let mut hero_addr: Option<String> = None;
+
+    for placement in &floating_plan.plan.placements {
+        let global_rect = floating_plan.to_global(placement.rect);
+        let mut group_anchor: Option<String> = None;
+
+        for (idx, &component) in placement.components.iter().enumerate() {
+            let (pid, addr) = spawn_component_kitty(
+                client,
+                component,
+                exe,
+                instance_dir,
+                kitty_conf,
+                cfg,
+                fastfetch_cfg,
+                cava_conf,
+                pipes_runner,
+                pipes_bin,
+                powersave_flag,
+                floating_plan.plan.compact_fastfetch,
+                session_quote,
+                use_nerd_icons,
+            )?;
+
+            if idx == 0 {
+                apply_floating_window_geometry(client, &addr, target_ws_id, global_rect);
+                group_anchor = Some(addr.clone());
+            } else if let Some(anchor_addr) = &group_anchor {
+                // OverflowPolicy::Stack companion window grouped into the floating anchor slot.
+                apply_floating_window_geometry(client, &addr, target_ws_id, global_rect);
+                if idx == 1 {
+                    ensure_window_focused(client, anchor_addr);
+                    let _ = client.dispatch(&DispatchCommand::ToggleGroup);
+                }
+            }
+
+            if component == ComponentId::Clock && hero_addr.is_none() {
+                hero_addr = Some(addr.clone());
+            }
+            pids.push(pid);
+            ordered_addrs.push(addr.clone());
+            window_components.push((component, addr));
+        }
+    }
+
+    if let Some(hero) = hero_addr
+        .as_deref()
+        .or_else(|| ordered_addrs.first().map(String::as_str))
+    {
+        ensure_window_focused(client, hero);
+    }
+
+    Ok(FloatingLaunchResult {
+        pids,
+        addrs: ordered_addrs,
+        window_components,
+    })
+}
+
+/// Float `addr` deterministically on `target_ws_id` and place it at exact global compositor
+/// coordinates `global_rect` (`x, y, w, h`), verifying compositor state with one retry so
+/// Hyprland animations or initial mapping delays never leave a window tiled or off-position.
+pub fn apply_floating_window_geometry(
+    client: &HyprlandClient,
+    addr: &str,
+    target_ws_id: i32,
+    global_rect: Rect,
+) {
+    for attempt in 0..3 {
+        if let Ok(clients) = client.clients() {
+            if let Some(win) = clients.iter().find(|c| c.address == addr) {
+                if win.workspace.active_id() != Some(target_ws_id) {
+                    let _ = client.dispatch(&DispatchCommand::MoveWindowSilent {
+                        workspace: target_ws_id.to_string(),
+                        address: addr.to_string(),
+                    });
+                    thread::sleep(Duration::from_millis(20));
+                }
+            }
+        }
+
+        if let Err(err) = client.dispatch(&DispatchCommand::SetFloating(addr.to_string())) {
+            debug!(addr, attempt, error = %err, "SetFloating dispatch retry");
+        }
+        if let Err(err) = client.dispatch(&DispatchCommand::ResizeWindowExact {
+            address: addr.to_string(),
+            width: global_rect.w,
+            height: global_rect.h,
+        }) {
+            debug!(addr, attempt, error = %err, "ResizeWindowExact dispatch retry");
+        }
+        if let Err(err) = client.dispatch(&DispatchCommand::MoveWindowExact {
+            address: addr.to_string(),
+            x: global_rect.x,
+            y: global_rect.y,
+        }) {
+            debug!(addr, attempt, error = %err, "MoveWindowExact dispatch retry");
+        }
+
+        thread::sleep(Duration::from_millis(35));
+        if let Ok(clients) = client.clients() {
+            if let Some(win) = clients.iter().find(|c| c.address == addr) {
+                let pos_ok = (win.at[0] - global_rect.x).abs() <= 4
+                    && (win.at[1] - global_rect.y).abs() <= 4;
+                let size_ok = (win.size[0] - global_rect.w).abs() <= 4
+                    && (win.size[1] - global_rect.h).abs() <= 4;
+                if win.floating && pos_ok && size_ok {
+                    return;
+                }
+            }
+        }
+    }
+    warn!(
+        addr,
+        x = global_rect.x,
+        y = global_rect.y,
+        w = global_rect.w,
+        h = global_rect.h,
+        "floating window geometry did not converge within 4px tolerance after retries"
+    );
 }
 
 /// Focus `target_addr` and wait briefly until Hyprland confirms it is the active window,
@@ -940,6 +1212,7 @@ fn spawn_component_kitty(
     fastfetch_cfg: &Path,
     cava_conf: &Path,
     pipes_runner: &Path,
+    pipes_bin: Option<&Path>,
     powersave_flag: &Path,
     compact_fastfetch: bool,
     session_quote: &str,
@@ -957,6 +1230,7 @@ fn spawn_component_kitty(
         fastfetch_cfg,
         cava_conf,
         pipes_runner,
+        pipes_bin,
         powersave_flag,
         compact_fastfetch,
         use_nerd_icons,
@@ -997,6 +1271,7 @@ fn component_command_args(
     fastfetch_cfg: &Path,
     cava_conf: &Path,
     pipes_runner: &Path,
+    pipes_bin: Option<&Path>,
     powersave_flag: &Path,
     compact_fastfetch: bool,
     use_nerd_icons: bool,
@@ -1053,14 +1328,21 @@ fn component_command_args(
             "-C".to_string(),
             "magenta".to_string(),
         ],
-        ComponentId::Pipes => vec![
-            exe_str,
-            "pipes-pane".to_string(),
-            "--runner".to_string(),
-            pipes_runner.display().to_string(),
-            "--powersave-flag".to_string(),
-            ps_str,
-        ],
+        ComponentId::Pipes => {
+            let mut v = vec![
+                exe_str,
+                "pipes-pane".to_string(),
+                "--runner".to_string(),
+                pipes_runner.display().to_string(),
+                "--powersave-flag".to_string(),
+                ps_str,
+            ];
+            if let Some(bin) = pipes_bin {
+                v.push("--pipes-bin".to_string());
+                v.push(bin.display().to_string());
+            }
+            v
+        }
     }
 }
 
@@ -1243,11 +1525,10 @@ pub fn verify_runtime_dependencies(cfg: &Config, paths: &ShowcasePaths) -> Resul
                 }
             }
             ComponentId::Pipes => {
-                let has_pipes = find_executable("pipes.sh").is_some()
-                    || find_executable("pipes").is_some()
-                    || Path::new("/usr/games/pipes").is_file()
-                    || paths.resolve_asset("libexec/pipes.sh").is_file();
-                if !has_pipes {
+                if find_executable("bash").is_none() {
+                    missing.push("bash");
+                }
+                if crate::panes::pipes::resolve_pipes_executable(paths, None).is_none() {
                     missing.push("pipes.sh");
                 }
             }
@@ -1293,33 +1574,19 @@ fn resolve_icon_mode(mode: IconMode) -> bool {
     }
 }
 
-fn resolve_fastfetch_config(paths: &ShowcasePaths) -> PathBuf {
+fn resolve_fastfetch_config(paths: &ShowcasePaths, instance_dir: &Path) -> Result<PathBuf> {
     let user_override = paths.config_dir.join("fastfetch.jsonc");
     if user_override.is_file() {
-        return user_override;
+        return Ok(user_override);
     }
-    resolve_bundled_asset(paths, "defaults/fastfetch.jsonc")
+    materialize_runtime_asset(paths, instance_dir, ASSET_FASTFETCH_JSONC, false)
 }
 
 /// Resolve an immutable asset across user data dir, `/usr/share/material-showcase`,
-/// and repository-local `assets/` (for running directly out of a source checkout).
+/// repository checkout relative to `current_exe()`, and current working directory.
 #[must_use]
 pub fn resolve_bundled_asset(paths: &ShowcasePaths, rel: &str) -> PathBuf {
-    let standard = paths.resolve_asset(rel);
-    if standard.exists() {
-        return standard;
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        // Check `../../assets/<rel>` relative to `target/debug/material-showcase`
-        for ancestor in exe.ancestors().skip(1).take(4) {
-            let dev = ancestor.join("assets").join(rel);
-            if dev.exists() {
-                debug!(path = %dev.display(), "resolved bundled asset from repository checkout");
-                return dev;
-            }
-        }
-    }
-    standard
+    resolve_asset_on_disk(paths, rel).unwrap_or_else(|| paths.resolve_asset(rel))
 }
 
 const fn component_slug(c: ComponentId) -> &'static str {

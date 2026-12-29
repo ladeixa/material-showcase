@@ -95,6 +95,22 @@ fn full_install_manifest_integrity_and_clean_uninstall() {
         .join("showcase-clock.desktop")
         .is_file());
     assert!(paths.icons_dir.join("material-showcase.svg").is_symlink());
+    assert!(paths.bin_dir.join("showcase").is_symlink());
+    assert!(paths.fish_completions_dir.join("showcase.fish").is_file());
+    assert!(paths
+        .fish_completions_dir
+        .join("material-showcase.fish")
+        .is_file());
+    assert!(paths.bash_completions_dir.join("showcase").is_file());
+    assert!(paths
+        .bash_completions_dir
+        .join("material-showcase")
+        .is_file());
+    assert!(paths.zsh_completions_dir.join("_showcase").is_file());
+    assert!(paths
+        .zsh_completions_dir
+        .join("_material-showcase")
+        .is_file());
     assert!(paths.config_file.is_file());
 
     // Desktop file uses isolated paths and never leaks the host user's $HOME
@@ -117,7 +133,8 @@ fn full_install_manifest_integrity_and_clean_uninstall() {
     )));
     assert!(desktop_raw.contains("StartupWMClass=material-showcase"));
 
-    // Uninstall preserves user config.toml by default
+    // Uninstall removes standalone symlink, completions, desktop entries & assets,
+    // while preserving user config.toml by default
     run_uninstall(&paths, false, true).unwrap();
     assert!(!paths.install_manifest.exists());
     assert!(!paths.data_dir.join("assets/material-showcase.svg").exists());
@@ -125,9 +142,139 @@ fn full_install_manifest_integrity_and_clean_uninstall() {
         .desktop_apps_dir
         .join("material-showcase.desktop")
         .exists());
+    assert!(!paths.bin_dir.join("showcase").is_symlink());
+    assert!(!paths.fish_completions_dir.join("showcase.fish").exists());
+    assert!(!paths.bash_completions_dir.join("showcase").exists());
+    assert!(!paths.zsh_completions_dir.join("_showcase").exists());
     assert!(
         paths.config_file.is_file(),
         "user config must survive uninstall"
+    );
+
+    // Reinstall restores symlink and native completions cleanly
+    let reinstalled = run_install(
+        &paths,
+        &InstallOptions {
+            profile: InstallProfile::Full,
+            custom_components: None,
+            dry_run: false,
+            yes: true,
+            install_packages: false,
+            migrate_legacy: false,
+            source_assets_dir: Some(repo_assets_dir()),
+        },
+    )
+    .unwrap();
+    assert_eq!(reinstalled.state, InstallState::Complete);
+    assert!(paths.bin_dir.join("showcase").is_symlink());
+    assert!(paths.fish_completions_dir.join("showcase.fish").is_file());
+    assert!(paths.bash_completions_dir.join("showcase").is_file());
+    assert!(paths.zsh_completions_dir.join("_showcase").is_file());
+}
+
+#[test]
+fn legacy_shell_migration_cleans_fish_bash_zsh_idempotently_and_preserves_user_config() {
+    let tmp = tempdir().unwrap();
+    let paths = isolated_paths(tmp.path());
+    let xdg_cfg = tmp.path().join("config");
+
+    let custom_fish = xdg_cfg.join("custom/config.fish");
+    fs::create_dir_all(custom_fish.parent().unwrap()).unwrap();
+    fs::write(
+        &custom_fish,
+        "set -g fish_key_bindings fish_vi_key_bindings\n\n\
+# ── Material 3 Showcase ──────────────────────────────\n\
+if test -x \"$HOME/.local/bin/material-showcase\"\n\
+    \"$HOME/.local/bin/material-showcase\" init fish | source\n\
+else if command -q material-showcase\n\
+    material-showcase init fish | source\n\
+end\n",
+    )
+    .unwrap();
+
+    let bashrc = tmp.path().join(".bashrc");
+    fs::write(
+        &bashrc,
+        "alias ls='ls --color=auto'\n\
+export PATH=\"$HOME/.local/bin:$PATH\"\n\
+# Material 3 Showcase\n\
+eval \"$(material-showcase init bash)\"\n\
+alias showcase-desk='material-showcase start --floating --layout desk'\n",
+    )
+    .unwrap();
+
+    let zshrc = tmp.path().join(".zshrc");
+    fs::write(
+        &zshrc,
+        "setopt AUTO_CD\n\
+eval \"$(material-showcase init zsh)\"\n\
+alias showcase-stop='material-showcase stop'\n",
+    )
+    .unwrap();
+
+    let legacy_drop_in = xdg_cfg.join("fish/conf.d/material-showcase.fish");
+    fs::create_dir_all(legacy_drop_in.parent().unwrap()).unwrap();
+    fs::write(&legacy_drop_in, "material-showcase init fish | source\n").unwrap();
+
+    // First install migrates & cleans all legacy shell entries with backups
+    let manifest = run_install(
+        &paths,
+        &InstallOptions {
+            profile: InstallProfile::Full,
+            custom_components: None,
+            dry_run: false,
+            yes: true,
+            install_packages: false,
+            migrate_legacy: false,
+            source_assets_dir: Some(repo_assets_dir()),
+        },
+    )
+    .unwrap();
+    assert_eq!(manifest.state, InstallState::Complete);
+    assert!(!legacy_drop_in.exists());
+
+    let fish_after = fs::read_to_string(&custom_fish).unwrap();
+    assert_eq!(
+        fish_after,
+        "set -g fish_key_bindings fish_vi_key_bindings\n"
+    );
+
+    let bash_after = fs::read_to_string(&bashrc).unwrap();
+    assert!(bash_after.contains("alias ls='ls --color=auto'"));
+    assert!(bash_after.contains("export PATH=\"$HOME/.local/bin:$PATH\""));
+    assert!(!bash_after.contains("init bash"));
+    assert!(!bash_after.contains("showcase-desk"));
+
+    let zsh_after = fs::read_to_string(&zshrc).unwrap();
+    assert!(zsh_after.contains("setopt AUTO_CD"));
+    assert!(!zsh_after.contains("init zsh"));
+    assert!(!zsh_after.contains("showcase-stop"));
+
+    // All 4 legacy files were backed up before cleanup
+    assert!(
+        manifest.backups.len() >= 4,
+        "expected backups for cleaned shell files, got {}",
+        manifest.backups.len()
+    );
+
+    // Second install is 100% idempotent (zero new shell cleanups)
+    let second = run_install(
+        &paths,
+        &InstallOptions {
+            profile: InstallProfile::Full,
+            custom_components: None,
+            dry_run: false,
+            yes: true,
+            install_packages: false,
+            migrate_legacy: false,
+            source_assets_dir: Some(repo_assets_dir()),
+        },
+    )
+    .unwrap();
+    assert_eq!(second.state, InstallState::Complete);
+    assert_eq!(
+        material_showcase::installer::shell_cleanup::detect_legacy_shell_actions(&paths),
+        Vec::new()
     );
 }
 
