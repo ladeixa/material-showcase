@@ -373,62 +373,79 @@ fn perform_transactional_install(
             |p| p.display().to_string(),
         );
 
-    let desktop_specs = [
-        ("material-showcase", "Material 3 Showcase", false),
-        ("showcase-clock", "Material 3 Showcase (clock)", true),
-        (
-            "showcase-fastfetch",
-            "Material 3 Showcase (fastfetch)",
-            true,
-        ),
-        ("showcase-cava", "Material 3 Showcase (cava)", true),
-        ("showcase-matrix", "Material 3 Showcase (matrix)", true),
-        ("showcase-pipes", "Material 3 Showcase (pipes)", true),
-    ];
+    // Install the single canonical desktop entry & icon symlink matching `SHOWCASE_APP_ID`
+    // so Wayland docks group all Showcase windows under ONE icon.
+    let wm_class = "material-showcase";
+    let icon_link = paths.icons_dir.join(format!("{wm_class}.svg"));
+    backup_existing_path(
+        &icon_link,
+        &preinstall_backup_root,
+        &format!("icons/{wm_class}.svg"),
+        manifest,
+    )?;
+    manifest.save_atomic(&paths.install_manifest)?;
+    if fs::symlink_metadata(&icon_link).is_ok() {
+        let _ = fs::remove_file(&icon_link);
+    }
+    symlink(&icon_target, &icon_link)?;
+    manifest.installed_files.push(icon_link);
+    manifest.save_atomic(&paths.install_manifest)?;
 
-    for (wm_class, display_name, no_display) in desktop_specs {
-        let icon_link = paths.icons_dir.join(format!("{wm_class}.svg"));
-        backup_existing_path(
-            &icon_link,
-            &preinstall_backup_root,
-            &format!("icons/{wm_class}.svg"),
-            manifest,
-        )?;
-        manifest.save_atomic(&paths.install_manifest)?;
-        if fs::symlink_metadata(&icon_link).is_ok() {
-            let _ = fs::remove_file(&icon_link);
-        }
-        symlink(&icon_target, &icon_link)?;
-        manifest.installed_files.push(icon_link);
-        manifest.save_atomic(&paths.install_manifest)?;
-
-        let desktop_path = paths.desktop_apps_dir.join(format!("{wm_class}.desktop"));
-        backup_existing_path(
-            &desktop_path,
-            &preinstall_backup_root,
-            &format!("applications/{wm_class}.desktop"),
-            manifest,
-        )?;
-        manifest.save_atomic(&paths.install_manifest)?;
-        let extra = if no_display {
-            "NoDisplay=true\n"
-        } else {
-            "Categories=Utility;System;\n"
-        };
-        let content = format!(
-            "[Desktop Entry]\n\
+    let desktop_path = paths.desktop_apps_dir.join(format!("{wm_class}.desktop"));
+    backup_existing_path(
+        &desktop_path,
+        &preinstall_backup_root,
+        &format!("applications/{wm_class}.desktop"),
+        manifest,
+    )?;
+    manifest.save_atomic(&paths.install_manifest)?;
+    let content = format!(
+        "[Desktop Entry]\n\
 Type=Application\n\
-Name={display_name}\n\
+Name=Material 3 Showcase\n\
 Exec={exe_str} start\n\
 Icon={}\n\
 Terminal=false\n\
-{extra}\
+Categories=Utility;System;\n\
 StartupWMClass={wm_class}\n",
-            icon_target.display()
-        );
-        fs::write(&desktop_path, content)?;
-        manifest.record_file(&desktop_path)?;
-        manifest.save_atomic(&paths.install_manifest)?;
+        icon_target.display()
+    );
+    fs::write(&desktop_path, content)?;
+    manifest.record_file(&desktop_path)?;
+    manifest.save_atomic(&paths.install_manifest)?;
+
+    // Back up and remove obsolete per-pane desktop entries / icon symlinks from older installs
+    // so duplicate app metadata never lingers in `$XDG_DATA_HOME`.
+    for legacy_cls in [
+        "showcase-clock",
+        "showcase-fastfetch",
+        "showcase-cava",
+        "showcase-matrix",
+        "showcase-pipes",
+    ] {
+        let old_icon = paths.icons_dir.join(format!("{legacy_cls}.svg"));
+        if fs::symlink_metadata(&old_icon).is_ok() {
+            backup_existing_path(
+                &old_icon,
+                &preinstall_backup_root,
+                &format!("icons/{legacy_cls}.svg"),
+                manifest,
+            )?;
+            manifest.save_atomic(&paths.install_manifest)?;
+            let _ = fs::remove_file(&old_icon);
+        }
+
+        let old_desktop = paths.desktop_apps_dir.join(format!("{legacy_cls}.desktop"));
+        if fs::symlink_metadata(&old_desktop).is_ok() {
+            backup_existing_path(
+                &old_desktop,
+                &preinstall_backup_root,
+                &format!("applications/{legacy_cls}.desktop"),
+                manifest,
+            )?;
+            manifest.save_atomic(&paths.install_manifest)?;
+            let _ = fs::remove_file(&old_desktop);
+        }
     }
 
     // Best-effort icon cache refresh (never fails installation if absent)

@@ -90,10 +90,10 @@ fn full_install_manifest_integrity_and_clean_uninstall() {
         .desktop_apps_dir
         .join("material-showcase.desktop")
         .is_file());
-    assert!(paths
+    assert!(!paths
         .desktop_apps_dir
         .join("showcase-clock.desktop")
-        .is_file());
+        .exists());
     assert!(paths.icons_dir.join("material-showcase.svg").is_symlink());
     assert!(paths.bin_dir.join("showcase").is_symlink());
     assert!(paths.fish_completions_dir.join("showcase.fish").is_file());

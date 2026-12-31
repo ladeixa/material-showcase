@@ -66,11 +66,6 @@ assets = [
     ["assets/defaults/quotes.lua", "usr/share/material-showcase/defaults/quotes.lua", "644"],
     ["assets/libexec/pipes-runner.sh", "usr/share/material-showcase/libexec/pipes-runner.sh", "755"],
     ["packaging/desktop/material-showcase.desktop", "usr/share/applications/material-showcase.desktop", "644"],
-    ["packaging/desktop/showcase-clock.desktop", "usr/share/applications/showcase-clock.desktop", "644"],
-    ["packaging/desktop/showcase-fastfetch.desktop", "usr/share/applications/showcase-fastfetch.desktop", "644"],
-    ["packaging/desktop/showcase-cava.desktop", "usr/share/applications/showcase-cava.desktop", "644"],
-    ["packaging/desktop/showcase-matrix.desktop", "usr/share/applications/showcase-matrix.desktop", "644"],
-    ["packaging/desktop/showcase-pipes.desktop", "usr/share/applications/showcase-pipes.desktop", "644"],
 ]
 
 [package.metadata.generate-rpm]
@@ -83,11 +78,6 @@ assets = [
     { source = "assets/defaults/quotes.lua", dest = "/usr/share/material-showcase/defaults/quotes.lua", mode = "644" },
     { source = "assets/libexec/pipes-runner.sh", dest = "/usr/share/material-showcase/libexec/pipes-runner.sh", mode = "755" },
     { source = "packaging/desktop/material-showcase.desktop", dest = "/usr/share/applications/material-showcase.desktop", mode = "644" },
-    { source = "packaging/desktop/showcase-clock.desktop", dest = "/usr/share/applications/showcase-clock.desktop", mode = "644" },
-    { source = "packaging/desktop/showcase-fastfetch.desktop", dest = "/usr/share/applications/showcase-fastfetch.desktop", mode = "644" },
-    { source = "packaging/desktop/showcase-cava.desktop", dest = "/usr/share/applications/showcase-cava.desktop", mode = "644" },
-    { source = "packaging/desktop/showcase-matrix.desktop", dest = "/usr/share/applications/showcase-matrix.desktop", mode = "644" },
-    { source = "packaging/desktop/showcase-pipes.desktop", dest = "/usr/share/applications/showcase-pipes.desktop", mode = "644" },
 ]
 
 [package.metadata.generate-rpm.requires]

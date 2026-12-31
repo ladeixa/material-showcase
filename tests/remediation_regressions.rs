@@ -262,16 +262,19 @@ fn h5_l5_rollback_restores_preexisting_desktop_files_icon_symlinks_and_removes_n
     let tmp = tempdir().unwrap();
     let paths = isolated_paths(tmp.path());
 
-    // Pre-existing legacy desktop file and icon symlink
+    // Pre-existing canonical desktop file + icon symlink AND obsolete per-pane desktop file
     fs::create_dir_all(&paths.desktop_apps_dir).unwrap();
     fs::create_dir_all(&paths.icons_dir).unwrap();
-    let orig_desktop = paths.desktop_apps_dir.join("showcase-clock.desktop");
-    let orig_desktop_content = "[Desktop Entry]\nName=Legacy User Clock\nExec=legacy\n";
+    let orig_desktop = paths.desktop_apps_dir.join("material-showcase.desktop");
+    let orig_desktop_content = "[Desktop Entry]\nName=Legacy User Showcase\nExec=legacy\n";
     fs::write(&orig_desktop, orig_desktop_content).unwrap();
 
-    let orig_icon_link = paths.icons_dir.join("showcase-clock.svg");
-    let orig_link_target = PathBuf::from("/custom/legacy/showcase-clock.svg");
+    let orig_icon_link = paths.icons_dir.join("material-showcase.svg");
+    let orig_link_target = PathBuf::from("/custom/legacy/material-showcase.svg");
     symlink(&orig_link_target, &orig_icon_link).unwrap();
+
+    let legacy_pane_desktop = paths.desktop_apps_dir.join("showcase-clock.desktop");
+    fs::write(&legacy_pane_desktop, "OBSOLETE_PER_PANE_DESKTOP").unwrap();
 
     // Run install over pre-existing files
     let manifest = run_install(
@@ -298,24 +301,30 @@ fn h5_l5_rollback_restores_preexisting_desktop_files_icon_symlinks_and_removes_n
         orig_desktop_content
     );
     assert_ne!(fs::read_link(&orig_icon_link).unwrap(), orig_link_target);
+    assert!(
+        !legacy_pane_desktop.exists(),
+        "obsolete per-pane desktop entry must be removed during install"
+    );
 
-    // Roll back and confirm exact restoration of pre-existing desktop + icon symlink + cleanup of new config!
+    // Roll back and confirm exact restoration of pre-existing desktop + icon symlink + legacy file + cleanup of new config!
     manifest.rollback().unwrap();
     assert_eq!(
         fs::read_to_string(&orig_desktop).unwrap(),
         orig_desktop_content
     );
     assert_eq!(fs::read_link(&orig_icon_link).unwrap(), orig_link_target);
+    assert_eq!(
+        fs::read_to_string(&legacy_pane_desktop).unwrap(),
+        "OBSOLETE_PER_PANE_DESKTOP"
+    );
     assert!(
         !paths.config_file.exists(),
         "failed first-time install rollback must remove newly created config.toml"
     );
     assert!(
-        !paths
-            .desktop_apps_dir
-            .join("material-showcase.desktop")
-            .exists(),
-        "newly created desktop entry with no prior file must be removed on rollback"
+        !paths.fish_completions_dir.join("showcase.fish").exists()
+            && !paths.bin_dir.join("showcase").is_symlink(),
+        "newly created install artifacts with no prior file must be removed on rollback"
     );
 }
 
@@ -1396,4 +1405,53 @@ fn direct_start_detach_enforces_exact_ancestor_ownership_and_env_guards() {
     let me = std::process::id();
     let chain = ancestor_pids(me);
     assert!(!chain.contains(&me));
+}
+
+/// Regression: all five Showcase windows share the unified Wayland `app_id` (`material-showcase`)
+/// so docks group them under one icon, while startup matching resolves each pane unambiguously by PID.
+#[test]
+fn unified_app_id_groups_all_five_windows_and_resolves_each_by_pid() {
+    use material_showcase::power::is_showcase_class;
+    use material_showcase::session::SHOWCASE_APP_ID;
+
+    assert_eq!(SHOWCASE_APP_ID, "material-showcase");
+    assert!(is_showcase_class(SHOWCASE_APP_ID));
+
+    let session_src = fs::read_to_string(repo_root().join("src/session/mod.rs")).unwrap();
+    assert!(
+        !session_src.contains("format!(\"showcase-{slug}\")"),
+        "panes must not split into five distinct WM_CLASS values"
+    );
+
+    let clients: Vec<Client> = [
+        ("0x1", 5001, "Material 3 Clock"),
+        ("0x2", 5002, "Fastfetch"),
+        ("0x3", 5003, "CAVA"),
+        ("0x4", 5004, "CMatrix"),
+        ("0x5", 5005, "pipes.sh"),
+    ]
+    .into_iter()
+    .map(|(addr, pid, title)| Client {
+        address: addr.to_string(),
+        class: SHOWCASE_APP_ID.to_string(),
+        title: title.to_string(),
+        pid,
+        mapped: true,
+        size: [800, 500],
+        ..Client::default()
+    })
+    .collect();
+
+    for (expected_addr, pid) in [
+        ("0x1", 5001u32),
+        ("0x2", 5002),
+        ("0x3", 5003),
+        ("0x4", 5004),
+        ("0x5", 5005),
+    ] {
+        assert_eq!(
+            find_window_for_class_and_pid(&clients, SHOWCASE_APP_ID, pid).as_deref(),
+            Some(expected_addr)
+        );
+    }
 }

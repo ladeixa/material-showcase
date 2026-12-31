@@ -44,6 +44,10 @@ use crate::theme::{
 };
 
 pub const DEFAULT_INSTANCE_ID: &str = "default";
+/// Unified Wayland `app_id` / `WM_CLASS` shared by every Material 3 Showcase window
+/// so compositors and docks (e.g. Quickshell `TaskbarApps`) group all Showcase panes
+/// under a single application icon matching `material-showcase.desktop`.
+pub const SHOWCASE_APP_ID: &str = "material-showcase";
 
 #[derive(Debug, Clone, Default)]
 pub struct StartOptions {
@@ -797,7 +801,7 @@ fn launch_single_mode(
     let sock_path = instance_dir.join("sock-single");
     let child = Command::new("kitty")
         .arg("--class")
-        .arg("material-showcase")
+        .arg(SHOWCASE_APP_ID)
         .arg("--title")
         .arg("Material Showcase")
         .arg("--listen-on")
@@ -815,7 +819,7 @@ fn launch_single_mode(
         .map_err(|e| ShowcaseError::Process(format!("failed to spawn single-mode kitty: {e}")))?;
 
     let pid = child.id();
-    let addr = wait_for_window_class(client, "material-showcase", pid, Duration::from_secs(8))?;
+    let addr = wait_for_window_class(client, SHOWCASE_APP_ID, pid, Duration::from_secs(8))?;
     Ok((vec![pid], vec![addr]))
 }
 
@@ -1219,7 +1223,7 @@ fn spawn_component_kitty(
     use_nerd_icons: bool,
 ) -> Result<(u32, String)> {
     let slug = component_slug(component);
-    let class = format!("showcase-{slug}");
+    let class = SHOWCASE_APP_ID;
     let title = component_window_title(component);
     let sock_path = instance_dir.join(format!("sock-{slug}"));
     let args = component_command_args(
@@ -1238,7 +1242,7 @@ fn spawn_component_kitty(
 
     let child = Command::new("kitty")
         .arg("--class")
-        .arg(&class)
+        .arg(class)
         .arg("--title")
         .arg(title)
         .arg("--listen-on")
@@ -1255,10 +1259,10 @@ fn spawn_component_kitty(
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| ShowcaseError::Process(format!("failed to spawn {class}: {e}")))?;
+        .map_err(|e| ShowcaseError::Process(format!("failed to spawn {class} ({slug}): {e}")))?;
 
     let pid = child.id();
-    let addr = wait_for_window_class(client, &class, pid, Duration::from_secs(8))?;
+    let addr = wait_for_window_class(client, class, pid, Duration::from_secs(8))?;
     Ok((pid, addr))
 }
 

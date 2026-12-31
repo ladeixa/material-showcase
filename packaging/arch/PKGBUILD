@@ -53,13 +53,7 @@ package() {
   install -Dm755 "assets/libexec/pipes-runner.sh" "$pkgdir/usr/share/$pkgname/libexec/pipes-runner.sh"
 
   install -Dm644 "assets/material-showcase.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/material-showcase.svg"
-  for cls in showcase-clock showcase-fastfetch showcase-cava showcase-matrix showcase-pipes; do
-    ln -sf "material-showcase.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/${cls}.svg"
-  done
-
-  for desktop in packaging/desktop/*.desktop; do
-    install -Dm644 "$desktop" "$pkgdir/usr/share/applications/$(basename "$desktop")"
-  done
+  install -Dm644 "packaging/desktop/material-showcase.desktop" "$pkgdir/usr/share/applications/material-showcase.desktop"
 
   # Native Fish, Bash, and Zsh completions (no shell aliases or wrapper functions)
   install -d "$pkgdir/usr/share/fish/vendor_completions.d"
